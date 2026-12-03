@@ -5,6 +5,7 @@
 #include <QtCore/QPoint>
 #include <QtCore/QPointF>
 #include <QtWidgets/QWidget>
+#include <QtCore/QTimer>
 
 #include <deque>
 #include <array>
@@ -47,6 +48,7 @@ class LidarPointCloudWidget : public QWidget {
   explicit LidarPointCloudWidget(QWidget* parent = nullptr);
 
   void appendPoints(const std::vector<prism::LidarPoint>& points);
+  void replacePoints(const std::vector<prism::LidarPoint>& points);
   void clearPoints();
   size_t pointCount() const noexcept;
   void setPointSize(int size);
@@ -68,6 +70,8 @@ class LidarPointCloudWidget : public QWidget {
 
  private:
   std::deque<prism::LidarPoint> points_;
+  QTimer refresh_timer_;
+  bool data_dirty_ = false;
   QPoint last_mouse_position_;
   QPointF pan_offset_;
   bool panning_ = false;

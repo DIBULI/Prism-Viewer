@@ -28,12 +28,15 @@ class ImageViewLabel final : public QLabel {
 
  protected:
   void resizeEvent(QResizeEvent* event) override;
+  void showEvent(QShowEvent* event) override;
   void mousePressEvent(QMouseEvent* event) override;
 
  private:
   void refreshPixmap();
 
   QPixmap source_pixmap_;
+  QImage pending_source_;
+  bool source_dirty_ = false;
   QImage linear_raw8_image_;
   Qt::TransformationMode transformation_mode_ = Qt::SmoothTransformation;
 };

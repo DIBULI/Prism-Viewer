@@ -29,17 +29,30 @@ LidarPointCloudWidget::LidarPointCloudWidget(QWidget* parent)
   setCursor(Qt::OpenHandCursor);
   setToolTip(tr("Left-drag to rotate; right-drag or Shift+left-drag to pan; "
                 "use the mouse wheel to zoom"));
+  // Packet rate can exceed 175 Hz; painting at that rate starves UI input.
+  refresh_timer_.setInterval(33);
+  connect(&refresh_timer_, &QTimer::timeout, this, [this] {
+    if (data_dirty_ && isVisible()) {data_dirty_ = false; update();}
+  });
+  refresh_timer_.start();
 }
 
 void LidarPointCloudWidget::appendPoints(
     const std::vector<prism::LidarPoint>& points) {
   for (const auto& point : points) points_.push_back(point);
   while (points_.size() > kMaximumStoredPoints) points_.pop_front();
-  update();
+  data_dirty_ = true;
+}
+
+void LidarPointCloudWidget::replacePoints(const std::vector<prism::LidarPoint>& points) {
+  const auto first=points.size()>kMaximumStoredPoints?points.size()-kMaximumStoredPoints:0;
+  points_.assign(points.begin()+first,points.end());
+  data_dirty_ = true;
 }
 
 void LidarPointCloudWidget::clearPoints() {
   points_.clear();
+  data_dirty_ = false;
   update();
 }
 
@@ -144,7 +157,9 @@ void LidarPointCloudWidget::paintEvent(QPaintEvent*) {
   painter.drawLine(project(0, 0, 0), project(0, 0, 2));
 
   const size_t step =
-      std::max<size_t>(1u, points_.size() / kMaximumPaintedPoints);
+      std::max<size_t>(1u, (points_.size()+kMaximumPaintedPoints-1)/kMaximumPaintedPoints);
+  // Keep reflectivity colors, but submit each color as a single painter batch.
+  std::array<QPolygonF, 256> colored_points;
   QPen point_pen(Qt::white, point_size_, Qt::SolidLine, Qt::RoundCap);
   for (size_t index = 0; index < points_.size(); index += step) {
     const auto& point = points_[index];
@@ -153,9 +168,13 @@ void LidarPointCloudWidget::paintEvent(QPaintEvent*) {
                                    rotated[1] / 1000.0,
                                    rotated[2] / 1000.0);
     if (!rect().contains(screen.toPoint())) continue;
-    point_pen.setColor(reflectivityColor(point.reflectivity));
+    colored_points[point.reflectivity].append(screen);
+  }
+  for (size_t color=0;color<colored_points.size();++color) {
+    if (colored_points[color].empty()) continue;
+    point_pen.setColor(reflectivityColor(uint8_t(color)));
     painter.setPen(point_pen);
-    painter.drawPoint(screen);
+    painter.drawPoints(colored_points[color]);
   }
 
   painter.setRenderHint(QPainter::Antialiasing, true);

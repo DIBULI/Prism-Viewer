@@ -58,6 +58,21 @@ int main(int argc, char** argv) {
             "explicit camera tile minimum remains enforced");
   }
 
+  auto* lazy=views[0];lazy->hide();
+  frame.fill(Qt::red);lazy->setImage(frame);
+  frame.fill(Qt::blue);lazy->setImage(frame);
+  const auto pixmap=[](const QLabel* label) {
+#if QT_VERSION >= QT_VERSION_CHECK(6,0,0)
+    return label->pixmap();
+#else
+    return label->pixmap(Qt::ReturnByValue);
+#endif
+  };
+  require(pixmap(lazy).toImage().pixelColor(0,0)==QColor(Qt::green),"hidden image rendered eagerly");
+  lazy->show();QApplication::processEvents();
+  require(pixmap(lazy).toImage().pixelColor(0,0)==QColor(Qt::blue),"show did not render newest hidden image");
+  lazy->hide();lazy->clearImage("No frame");lazy->show();QApplication::processEvents();
+  require(pixmap(lazy).isNull(),"hidden clear restored an old image");
   std::cout << "image view label tests passed\n";
   return 0;
 }

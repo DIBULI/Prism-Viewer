@@ -3,6 +3,7 @@
 
 #include <QtGui/QMouseEvent>
 #include <QtGui/QResizeEvent>
+#include <QtGui/QShowEvent>
 #include <QtWidgets/QSizePolicy>
 
 namespace prism_viewer::ui {
@@ -24,16 +25,25 @@ void ImageViewLabel::setTransformationMode(Qt::TransformationMode mode) {
 }
 
 void ImageViewLabel::setImage(const QImage& image) {
-  linear_raw8_image_ = isRaw8Preview(image) ? raw8ThumbnailSource(image) : QImage();
-  source_pixmap_ = isRaw8Preview(image) ? QPixmap() : QPixmap::fromImage(image);
+  // Retain only the newest image while hidden. RAW filtering, pixmap uploads
+  // and scaling must not compete with the visible IMU or LiDAR page.
+  pending_source_ = image;
+  source_dirty_ = true;
   refreshPixmap();
 }
 
 void ImageViewLabel::clearImage(const QString& text) {
   source_pixmap_ = QPixmap();
+  pending_source_ = {};
+  source_dirty_ = false;
   linear_raw8_image_ = QImage();
   setPixmap(QPixmap());
   setText(text);
+}
+
+void ImageViewLabel::showEvent(QShowEvent* event) {
+  QLabel::showEvent(event);
+  refreshPixmap();
 }
 
 void ImageViewLabel::resizeEvent(QResizeEvent* event) {
@@ -54,6 +64,13 @@ void ImageViewLabel::mousePressEvent(QMouseEvent* event) {
 }
 
 void ImageViewLabel::refreshPixmap() {
+  if (!isVisible()) return;
+  if (source_dirty_) {
+    linear_raw8_image_ = isRaw8Preview(pending_source_) ? raw8ThumbnailSource(pending_source_) : QImage();
+    source_pixmap_ = isRaw8Preview(pending_source_) ? QPixmap() : QPixmap::fromImage(pending_source_);
+    pending_source_ = {};
+    source_dirty_ = false;
+  }
   if (!linear_raw8_image_.isNull() && width() > 0 && height() > 0) {
     // Filtering must operate on linear light, not sRGB-encoded CFA values.
     const auto scaled = linear_raw8_image_.scaled(

@@ -2,7 +2,7 @@
 
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPainter>
-#include <QtGui/QPainterPath>
+#include <QtGui/QPolygonF>
 #include <QtGui/QWheelEvent>
 #include <QtWidgets/QApplication>
 
@@ -148,24 +148,26 @@ void ImuTraceView::paintEvent(QPaintEvent*) {
     painter.drawLine(QPointF(plot.left(), zero_y), QPointF(plot.right(), zero_y));
   }
   for (size_t axis = 0; axis < series_.size(); ++axis) {
-    QPainterPath path;
-    bool connected = false;
-    for (const QPointF& point : series_[axis]) {
-      if (!std::isfinite(point.x()) || !std::isfinite(point.y())) {
-        connected = false;  // Do not bridge invalid/missing samples.
-        continue;
-      }
-      const QPointF pixel = map(point);
-      if (connected) path.lineTo(pixel);
-      else path.moveTo(pixel);
-      connected = true;
-    }
-    QPen pen(kColors[axis], 1.5);
+    QPolygonF path;
+    path.reserve(series_[axis].size());
+    // A one-device-pixel cosmetic polyline uses the raster engine's fast line
+    // path. Fractional-width stroking of dense min/max envelopes is very costly.
+    QPen pen(kColors[axis], 1.0);
     pen.setCosmetic(true);
     painter.setPen(pen);
-    painter.drawPath(path);
-    if (series_[axis].size() == 1 && connected)
-      painter.drawPoint(map(series_[axis].front()));
+    const auto flush = [&] {
+      if (path.size()==1) painter.drawPoint(path.front());
+      else if(!path.empty()) painter.drawPolyline(path);
+      path.clear();
+    };
+    for (const QPointF& point : series_[axis]) {
+      if (!std::isfinite(point.x()) || !std::isfinite(point.y())) {
+        flush();  // Do not bridge invalid/missing samples.
+        continue;
+      }
+      path.append(map(point));
+    }
+    flush();
   }
   painter.restore();
   if (dragging_) {

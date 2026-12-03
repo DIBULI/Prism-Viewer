@@ -1,0 +1,80 @@
+{
+  "utc": "2026-12-03 15:46:43 UTC",
+  "status": "COMPLETE: local IMU/LiDAR playback responsiveness fixes, not pushed/released/installed",
+  "base_commit": "b1c1afe416c0f9c69a4f13c787b073af39162483",
+  "source": "artifacts/release140-20261126-r4/publish-viewer",
+  "changes": [
+    "IMU uses a one-pixel cosmetic polyline and screen-width-bounded min/max envelope. Original samples, extrema, NaN gaps and manual zoom are retained; hidden charts do not refresh.",
+    "Hidden camera labels keep only the newest QImage and defer RAW filtering, QPixmap conversion and scaling until shown.",
+    "LiDAR playback disk reads/decode run on one background worker with one pending target. Recent display history is capped at 120000 points and 512 index rows per target; normal forward playback reuses cached history.",
+    "Seek/reload generations invalidate old reads. Read errors clear the old cloud and stop playback with an error; recorder and export readers are unchanged.",
+    "LiDAR requests and data-driven paint are paced at about 30 Hz; drawing groups points by reflectivity color and enforces the 40000 painted-point cap.",
+    "Point-cloud labels report recent-window counts and use the displayed batch timestamp; final pending target is submitted on pause/end."
+  ],
+  "tests": {
+    "total_unique_relevant_passed": 17,
+    "final_after_cadence_change": "regressions-r2.log: 7/7",
+    "earlier": "regressions-r1.log: 17/17",
+    "coverage": [
+      "413 JPEG, 415 RAW8 and 21312 mixed playback, async jump and metadata alignment",
+      "IMU extrema/window/units, manual zoom, NaN gaps, trace visibility",
+      "LiDAR display rotation/pan/zoom and bounded history",
+      "Blocked injected disk read stays on background thread; 10000 pending targets coalesce",
+      "Stale seek generations, read failure/recovery and cache reuse",
+      "Hidden camera retains latest image, renders on show, and clears without stale image",
+      "GNSS playback, camera page and normal/compact Chinese/English layouts"
+    ],
+    "inspected_image": "imu-trace.png",
+    "diff_check": "passed"
+  },
+  "benchmark": {
+    "synthetic": true,
+    "platform": "macOS arm64, Release, Qt offscreen",
+    "events": 930240,
+    "indexed_duration_seconds": 720,
+    "observed_seconds_per_view": 4,
+    "rates": {
+      "camera_per_lane": 30,
+      "imu0": 800,
+      "lidar_batches": 175,
+      "lidar_imu": 200
+    },
+    "imu_visible_history_seconds": 10,
+    "baseline_max_ui_heartbeat_ms": {
+      "imu": 190.92,
+      "lidar": 24.81
+    },
+    "final_max_ui_heartbeat_ms": {
+      "camera": 23.53,
+      "imu": 26.56,
+      "lidar": 23.25
+    },
+    "final_ui_callbacks_in_four_seconds": {
+      "camera": 398,
+      "imu": 398,
+      "lidar": 398
+    },
+    "final_camera_timeline_advance": 119,
+    "intermediate": "Async I/O/envelope changes alone did not fix dense IMU stroking (225.79 ms); cosmetic polyline reduced it to 26.78 ms, final 26.56 ms.",
+    "limitation": "Synthetic JPEG/point payloads and local storage; not a measurement of user's Windows machine or original dataset. Latencies are observations, not CI thresholds."
+  },
+  "build_note": "One build reached a newly added test target before CMake regenerated; no-rule failure retained in final-build.log. Regeneration/build-r2 and final-build-r3 succeeded.",
+  "artifact_root": "artifacts/viewer-sensor-playback-20261203",
+  "logs": [
+    "baseline-imu.log",
+    "baseline-lidar.log",
+    "optimized-imu-r1.log",
+    "optimized-imu-r2.log",
+    "regressions-r1.log",
+    "regressions-r2.log",
+    "last-tests.log",
+    "last-tests-r2.log",
+    "final-build-r3.log"
+  ],
+  "limitations": [
+    "Original dataset indexes/payloads are still absent; earlier export-only fallback is a separate unresolved issue.",
+    "Initial index parsing remains synchronous.",
+    "Interactive point-cloud rendering shows a bounded recent window and may coalesce intermediate display targets; it does not discard or rewrite recorded/exported samples.",
+    "A single OS file read cannot be forcibly cancelled mid-read; it runs off the UI thread and old generation results are discarded."
+  ]
+}

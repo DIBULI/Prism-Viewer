@@ -152,6 +152,7 @@
 #include "dataset/raw8_recorder.hpp"
 #include <numeric>
 #include "ui/raw_dataset_decoder.hpp"
+#include "ui/lidar_playback_decoder.hpp"
 
 namespace {
 
@@ -2061,7 +2062,7 @@ class ImuPlotWidget : public QWidget {
         static_cast<int>(kImuPlotRefreshPeriod.count()));
     refresh_timer_->setTimerType(Qt::PreciseTimer);
     connect(refresh_timer_, &QTimer::timeout, this, [this]() {
-      if (!active_ || !dirty_) return;
+      if (!active_ || !dirty_ || !isVisible()) return;
       refreshCharts();
     });
   }
@@ -2283,13 +2284,17 @@ class ImuPlotWidget : public QWidget {
       ++first_visible;
     }
     const size_t visible_count = samples.size() - first_visible;
+    // Two extrema per screen column preserve short spikes without repeatedly
+    // rasterizing thousands of subpixel segments on a narrow plot.
+    const size_t render_limit = std::clamp<size_t>(
+        size_t(std::max(32, panel->view->width())) * 2, 64, kMaximumRenderedPointsPerSeries);
     bool have_visible_value = false;
     double visible_min = 0.0;
     double visible_max = 0.0;
     for (size_t axis = 0; axis < 3u; ++axis) {
       QList<QPointF> points;
       points.reserve(static_cast<qsizetype>(std::min(
-          visible_count, kMaximumRenderedPointsPerSeries)));
+          visible_count, render_limit)));
       auto value_at = [&](size_t index) {
         const PlotSample& point = samples[index];
         return acceleration
@@ -2315,7 +2320,7 @@ class ImuPlotWidget : public QWidget {
         points.append(QPointF(samples[index].time_s - end_time, value));
       };
 
-      if (visible_count <= kMaximumRenderedPointsPerSeries) {
+      if (visible_count <= render_limit) {
         for (size_t index = first_visible; index < samples.size(); ++index) {
           const double value = value_at(index);
           track_value(value);
@@ -2327,7 +2332,7 @@ class ImuPlotWidget : public QWidget {
         // while retaining short spikes that a simple stride could miss.
         const size_t bucket_count =
             std::max<size_t>(1u,
-                kMaximumRenderedPointsPerSeries / 2u);
+                render_limit / 2u);
         for (size_t bucket = 0u; bucket < bucket_count; ++bucket) {
           const size_t begin = first_visible +
               bucket * visible_count / bucket_count;
@@ -4038,6 +4043,7 @@ class MainWindow : public QMainWindow {
 
   ~MainWindow() override {
     raw_dataset_decoder_.reset();
+    lidar_dataset_decoder_.reset();
     if (live_camera_zoom_dialog_ != nullptr) {
       live_camera_zoom_dialog_->on_selected_camera_changed = {};
       live_camera_zoom_dialog_->on_visibility_changed = {};
@@ -4225,10 +4231,22 @@ class MainWindow : public QMainWindow {
     dataset_frame_count_=dataset_camera_entries_[0].size();
     dataset_frame_slider_->setRange(0,int(dataset_frame_count_-1));
     dataset_frame_jump_spin_->setRange(1,int(dataset_frame_count_));
-    resize(1480,940);tabs_->setCurrentWidget(dataset_page_);dataset_sensor_tabs_->setCurrentIndex(0);show();
+    const int benchmark_tab=std::clamp(qEnvironmentVariableIntValue("PRISM_DATASET_BENCHMARK_TAB"),0,2);
+    resize(1480,940);tabs_->setCurrentWidget(dataset_page_);dataset_sensor_tabs_->setCurrentIndex(benchmark_tab);show();
     const auto start=std::chrono::steady_clock::now();
     dataset_frame_slider_->setValue(650*30);
     const double seek_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    // Exercise a full visible IMU history, rather than a nearly empty chart.
+    if(benchmark_tab==1) {
+      dataset_imu_plot_->clear();
+      for(size_t i=640*800;i<650*800;++i) {
+        auto sample=makeDatasetImuSample(data.onboard_imus[0][i],i);
+        sample.accel_mg[0]=int32_t(500*std::sin(double(i)*0.17));
+        sample.gyro_mdps[1]=int32_t(2000*std::sin(double(i)*0.13));
+        dataset_imu_plot_->appendSample(sample,std::chrono::steady_clock::time_point(std::chrono::microseconds(data.onboard_imus[0][i].timestamp_us)));
+      }
+      dataset_imu_plot_->setActive(true);
+    }
     double max_heartbeat_ms=0;auto last=std::chrono::steady_clock::now();size_t beats=0;
     QTimer heartbeat;connect(&heartbeat,&QTimer::timeout,this,[&]{auto now=std::chrono::steady_clock::now();
       max_heartbeat_ms=std::max(max_heartbeat_ms,std::chrono::duration<double,std::milli>(now-last).count());last=now;++beats;});
@@ -4244,16 +4262,19 @@ class MainWindow : public QMainWindow {
     // seek may be presented, with image metadata from that exact frame.
     for(int target:{int(dataset_frame_count_-1),0,12345})dataset_frame_slider_->setValue(target);
     const auto decode_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
-    while(raw_dataset_ready_generation_!=raw_dataset_generation_ && std::chrono::steady_clock::now()<decode_deadline){
+    while((raw_dataset_ready_generation_!=raw_dataset_generation_ || lidar_dataset_requested_!=lidar_dataset_displayed_) && std::chrono::steady_clock::now()<decode_deadline){
       QApplication::processEvents();std::this_thread::sleep_for(std::chrono::milliseconds(1));}
     bool images_ok=dataset_displayed_frame_==12345 && raw_dataset_ready_generation_==raw_dataset_generation_ &&
         dataset_frame_label_->text().contains(describeDatasetTimestamp(datasetFrameTimestamp(12345)));
     for(const auto& image:dataset_images_)images_ok=images_ok && image.size()==QSize(1280,1024);
-    if(report)*report=QString("events=%1 camera_frames=%2 imu_samples=%3 seek_ms=%4 heartbeat_max_ms=%5 heartbeats=%6 played_frames=%7 imu_cursor=%8 presented=%9 async_seek=%10")
+    const bool lidar_ok=lidar_dataset_requested_ && lidar_dataset_requested_==lidar_dataset_displayed_ &&
+        dataset_lidar_point_cloud_widget_->pointCount()>0 && dataset_lidar_point_cloud_widget_->pointCount()<=120000 &&
+        dataset_lidar_status_label_->text().contains(describeDatasetTimestamp(data.lidar_batches[*lidar_dataset_displayed_].timestamp_us));
+    if(report)*report=QString("events=%1 camera_frames=%2 imu_samples=%3 seek_ms=%4 heartbeat_max_ms=%5 heartbeats=%6 played_frames=%7 imu_cursor=%8 presented=%9 async_seek=%10 tab=%11")
         .arg(data.timeline.size()).arg(dataset_frame_count_).arg(data.onboard_imus[0].size()).arg(seek_ms,0,'f',2)
-        .arg(max_heartbeat_ms,0,'f',2).arg(beats).arg(frame-650*30).arg(imu_cursor).arg(presented).arg(images_ok);
+        .arg(max_heartbeat_ms,0,'f',2).arg(beats).arg(frame-650*30).arg(imu_cursor).arg(presented).arg(images_ok).arg(benchmark_tab);
     // Keep machine-dependent latency in the report, not a brittle CI threshold.
-    return beats>0 && frame>650*30 && presented>0 && images_ok;
+    return beats>0 && frame>650*30 && presented>0 && images_ok && lidar_ok;
   }
 
   bool runDatasetPlaybackSelfTest(const QString& directory,
@@ -4275,10 +4296,10 @@ class MainWindow : public QMainWindow {
         dataset_frame_slider_->setValue(frame);
       const auto wait = [this] {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-        while (raw_dataset_ready_generation_ != raw_dataset_generation_ && std::chrono::steady_clock::now() < deadline) {
+        while ((raw_dataset_ready_generation_ != raw_dataset_generation_ || lidar_dataset_requested_ != lidar_dataset_displayed_) && std::chrono::steady_clock::now() < deadline) {
           QApplication::processEvents(); std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
-        return raw_dataset_ready_generation_ == raw_dataset_generation_;
+        return raw_dataset_ready_generation_ == raw_dataset_generation_ && lidar_dataset_requested_ == lidar_dataset_displayed_;
       };
       ok = wait() && ok;
       dataset_frame_slider_->setValue(0);
@@ -4359,6 +4380,10 @@ class MainWindow : public QMainWindow {
                       dataset_frame_jump_spin_->value() == 2;
     }
 
+    const auto lidar_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+    while(lidar_dataset_requested_!=lidar_dataset_displayed_ && std::chrono::steady_clock::now()<lidar_deadline) {
+      QApplication::processEvents();std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     const bool imu_rendered =
         events_dispatched && dataset_playback_imu_counts_[0] == 1u &&
         dataset_playback_imu_counts_[1] == 1u &&
@@ -8147,6 +8172,10 @@ class MainWindow : public QMainWindow {
   }
 
   void resetDatasetPlaybackVisualization(bool preserve_gnss = false) {
+    ++lidar_dataset_generation_;
+    lidar_dataset_requested_.reset();lidar_dataset_displayed_.reset();
+    dataset_lidar_visual_pending_.reset();
+    if(lidar_dataset_decoder_)lidar_dataset_decoder_->invalidate(lidar_dataset_generation_);
     if (!preserve_gnss) resetDatasetGnssVisualization();
     dataset_playback_imu_counts_.fill(0u);
     dataset_playback_lidar_points_ = 0u;
@@ -8364,44 +8393,42 @@ class MainWindow : public QMainWindow {
     if (stream_index >= dataset_playback_data_.lidar_batches.size()) {
       return false;
     }
-    const DatasetPlaybackLidarBatch& batch =
-        dataset_playback_data_.lidar_batches[stream_index];
-    std::vector<prism_viewer::dataset::DatasetPlaybackLidarPoint>
-        stored_points;
-    std::string error;
-    if (!loadDatasetLidarPoints(batch, &stored_points, &error)) {
-      const QString detail = toQString(error);
-      lidar_status_label_->setText(
-          uiText("Dataset LiDAR playback failed: %1",
-                 "数据集雷达回放失败：%1")
-              .arg(detail));
-      lidar_status_label_->setStyleSheet(QStringLiteral(
-          "background: #fef3f2; color: #b42318; border: 1px solid #fecdca;"
-          "border-radius: 6px; padding: 7px 10px; font-weight: 600;"));
-      dataset_lidar_status_label_->setText(lidar_status_label_->text());
-      dataset_lidar_status_label_->setStyleSheet(
-          lidar_status_label_->styleSheet());
-      appendLog(QStringLiteral("Dataset LiDAR playback failed: %1")
-                    .arg(detail));
-      return false;
-    }
-    std::vector<prism::LidarPoint> points;
-    points.reserve(stored_points.size());
-    for (const auto& stored : stored_points) {
-      points.push_back({stored.x_mm, stored.y_mm, stored.z_mm,
-                        stored.reflectivity, stored.tag, stored.ring,
-                        stored.offset_ns, stored.return_id, stored.confidence,
-                        stored.line, stored.line_valid});
-    }
-    lidar_point_cloud_widget_->appendPoints(points);
-    dataset_lidar_point_cloud_widget_->appendPoints(points);
-    dataset_playback_lidar_points_ += points.size();
     if (dataset_defer_visuals_) {
       dataset_lidar_visual_pending_ = stream_index;
       return true;
     }
-    updateDatasetLidarUi(stream_index);
+    queueDatasetLidarPreview(stream_index);
     return true;
+  }
+
+  void queueDatasetLidarPreview(size_t index) {
+    lidar_dataset_last_submit_=std::chrono::steady_clock::now();
+    using Decoder=prism_viewer::ui::LidarPlaybackDecoder;
+    if(!lidar_dataset_decoder_)lidar_dataset_decoder_=std::make_unique<Decoder>([this](Decoder::Result result) {
+      post([this,result=std::move(result)] {
+        if(result.generation!=lidar_dataset_generation_ || !lidar_dataset_requested_ ||
+           result.index>=dataset_playback_data_.lidar_batches.size() ||
+           (lidar_dataset_displayed_ && result.index<*lidar_dataset_displayed_))return;
+        lidar_dataset_displayed_=result.index;
+        if(!result.error.empty()) {
+          const auto message=uiText("Dataset LiDAR playback failed: %1","数据集雷达回放失败：%1").arg(toQString(result.error));
+          dataset_lidar_point_cloud_widget_->clearPoints();lidar_point_cloud_widget_->clearPoints();
+          dataset_lidar_status_label_->setText(message);lidar_status_label_->setText(message);
+          appendLog(message);setDatasetPlaybackActive(false);return;
+        }
+        dataset_playback_lidar_points_=result.points.size();
+        lidar_point_cloud_widget_->replacePoints(result.points);
+        dataset_lidar_point_cloud_widget_->replacePoints(result.points);
+        updateDatasetLidarUi(result.index);
+      });
+    });
+    const auto& batches=dataset_playback_data_.lidar_batches;
+    size_t first=index,points=batches[index].point_count;
+    while(first>0 && points<Decoder::kMaximumPoints && index-first+1<Decoder::kMaximumBatches) {
+      --first;points+=batches[first].point_count;
+    }
+    lidar_dataset_requested_=index;
+    lidar_dataset_decoder_->submit(lidar_dataset_generation_,first,{batches.begin()+first,batches.begin()+index+1});
   }
 
   void updateDatasetLidarUi(size_t stream_index) {
@@ -8410,9 +8437,9 @@ class MainWindow : public QMainWindow {
         prism::lidarModelName(static_cast<prism::LidarModel>(batch.model)));
     lidar_status_label_->setText(
         uiText("Dataset %1 point cloud | batch %2/%3 (id %4) | "
-               "played %5 points | displayed %6 | %7",
+               "recent window %5 points | displayed %6 | %7",
                "数据集 %1 点云 | 批次 %2/%3（id %4）| "
-               "已回放 %5 点 | 显示 %6 | %7")
+               "最近窗口 %5 点 | 显示 %6 | %7")
             .arg(model)
             .arg(stream_index + 1u)
             .arg(dataset_playback_data_.lidar_batches.size())
@@ -8516,8 +8543,10 @@ class MainWindow : public QMainWindow {
       updateDatasetImuUi(sensor, snapshot);
       dataset_imu_visual_dirty_[sensor] = false;
     }
-    if (dataset_lidar_visual_pending_) {
-      updateDatasetLidarUi(*dataset_lidar_visual_pending_);
+    if (dataset_lidar_visual_pending_ && (!dataset_playback_active_ ||
+        dataset_playback_cursor_>=activeDatasetTimeline().size() ||
+        std::chrono::steady_clock::now()-lidar_dataset_last_submit_>=std::chrono::milliseconds(33))) {
+      queueDatasetLidarPreview(*dataset_lidar_visual_pending_);
       dataset_lidar_visual_pending_.reset();
     }
     if (dataset_lidar_imu_visual_dirty_) {
@@ -8711,6 +8740,10 @@ class MainWindow : public QMainWindow {
 
   void setDatasetPlaybackActive(bool active) {
     dataset_playback_timer_->stop();
+    if(!active && dataset_lidar_visual_pending_) {
+      queueDatasetLidarPreview(*dataset_lidar_visual_pending_);
+      dataset_lidar_visual_pending_.reset();
+    }
     if (active && !activeDatasetTimeline().empty() &&
         !worker_running_ && !rosbag_export_running_) {
       if (dataset_playback_cursor_ >=
@@ -9068,6 +9101,9 @@ class MainWindow : public QMainWindow {
 
   void loadRecordedDataset(const QString& directory, bool show_errors) {
     setDatasetPlaybackActive(false);
+    ++lidar_dataset_generation_;
+    lidar_dataset_requested_.reset();lidar_dataset_displayed_.reset();
+    if(lidar_dataset_decoder_)lidar_dataset_decoder_->invalidate(lidar_dataset_generation_);
     raw_dataset_min_generation_ = ++raw_dataset_generation_;
     dataset_image_export_available_=false;
     refreshControls();
@@ -11355,6 +11391,10 @@ class MainWindow : public QMainWindow {
   bool dataset_lidar_imu_visual_dirty_ = false;
   std::optional<size_t> dataset_lidar_visual_pending_;
   std::optional<int> dataset_camera_visual_pending_;
+  std::unique_ptr<prism_viewer::ui::LidarPlaybackDecoder> lidar_dataset_decoder_;
+  uint64_t lidar_dataset_generation_ = 0;
+  std::chrono::steady_clock::time_point lidar_dataset_last_submit_{};
+  std::optional<size_t> lidar_dataset_requested_, lidar_dataset_displayed_;
   QString loaded_dataset_root_;
   bool dataset_metadata_only_ = false;
   bool dataset_raw8_ = false;

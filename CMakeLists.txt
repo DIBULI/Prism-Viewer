@@ -1011,6 +1011,19 @@ if(BUILD_TESTING)
   set_tests_properties(dataset-playback-performance PROPERTIES
     DEPENDS dataset-recorder-full RUN_SERIAL TRUE TIMEOUT 60
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  foreach(sensor IN ITEMS imu lidar)
+    if(sensor STREQUAL "imu")
+      set(benchmark_tab 1)
+    else()
+      set(benchmark_tab 2)
+    endif()
+    add_test(NAME dataset-playback-performance-${sensor}
+      COMMAND prism-viewer --dataset-performance-self-test
+              "${CMAKE_CURRENT_BINARY_DIR}/test-output/dataset-recorder-full")
+    set_tests_properties(dataset-playback-performance-${sensor} PROPERTIES
+      DEPENDS dataset-recorder-full RUN_SERIAL TRUE TIMEOUT 60
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;PRISM_DATASET_BENCHMARK_TAB=${benchmark_tab}")
+  endforeach()
   add_test(
     NAME main-window-layout
     COMMAND prism-viewer --window-layout-self-test
@@ -1171,6 +1184,12 @@ if(BUILD_TESTING)
     ${QT_PACKAGE}::Widgets
   )
   add_test(NAME lidar-point-cloud-widget COMMAND lidar-point-cloud-widget-test)
+  add_executable(lidar-playback-decoder-test tests/lidar_playback_decoder_test.cpp src/dataset/dataset_playback.cpp)
+  target_include_directories(lidar-playback-decoder-test PRIVATE src)
+  target_compile_features(lidar-playback-decoder-test PRIVATE cxx_std_17)
+  target_link_libraries(lidar-playback-decoder-test PRIVATE prism-viewer-sdk ${QT_PACKAGE}::Core)
+  add_test(NAME lidar-playback-decoder COMMAND lidar-playback-decoder-test)
+  set_tests_properties(lidar-playback-decoder PROPERTIES TIMEOUT 40)
   add_executable(lidar-rotation-controls-test
     src/ui/lidar_point_cloud_widget.cpp src/ui/lidar_rotation_controls.cpp
     src/common/ui_text.cpp tests/lidar_rotation_controls_test.cpp)
