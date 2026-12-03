@@ -1,0 +1,82 @@
+{
+  "task": "Large dataset playback responsiveness",
+  "utc": "2026-12-03T14:16:00Z",
+  "base_commit": "e9c68ecd854bcbec3dbd3283e2acc596fb96d212",
+  "status": "Implemented, locally built and regression-tested; not pushed or released",
+  "changes": [
+    "Legacy 413 JPEG frame sets use the existing single-worker/one-pending-request decoder; native RAW8 and mixed recordings retain their decode validation.",
+    "Normal playback presents completed frames even when newer frames are queued. Manual seeks, reloads and new recording gaps reject stale results; labels use the displayed image's frame.",
+    "Batch UI updates for IMU, LiDAR, LiDAR IMU and GNSS, preserving processing of sensor samples. Coalesce overdue image display requests only.",
+    "Playback work loop yields after an 8ms budget or 4096 events, schedules ordinary refresh at >=16ms, and yields 1ms when catching up.",
+    "Forward GNSS seeks reuse parser state; backward seeks rebuild it. Opening another dataset explicitly resets GNSS state.",
+    "Cache LiDAR container sizes during index loading; still validate every indexed range and each playback read."
+  ],
+  "benchmark": {
+    "environment": "Local macOS arm64 Release build, Qt offscreen; no device opened",
+    "synthetic": true,
+    "indexed_duration_seconds": 720,
+    "events": 930240,
+    "camera_frames_per_lane": 21600,
+    "jpeg_resolution": [
+      1280,
+      1024
+    ],
+    "imu_samples": 576000,
+    "rates": {
+      "camera": 30,
+      "imu0": 800,
+      "lidar_imu": 200,
+      "lidar_batches": 175,
+      "gnss_observations": 87
+    },
+    "measurement": "4 seconds of playback starting at 650 seconds; 10ms UI heartbeat timer. Payload offsets alternate to prevent single-frame cache from hiding JPEG decode work.",
+    "baseline": {
+      "seek_ms": 154.25,
+      "max_ui_heartbeat_interval_ms": 797.94,
+      "heartbeat_callbacks": 14,
+      "timeline_camera_frames_advanced": 105
+    },
+    "final": {
+      "seek_ms": 119.96,
+      "max_ui_heartbeat_interval_ms": 25.24,
+      "heartbeat_callbacks": 398,
+      "timeline_camera_frames_advanced": 120,
+      "presented_frame_sets": 119,
+      "imu_cursor": 523202,
+      "latest_async_seek_passed": true
+    },
+    "caution": "Latency is reported, not a hardware-dependent CI assertion. These are local synthetic results, not measurements of the user's Windows PC or original payloads."
+  },
+  "tests": {
+    "unique_relevant_tests_passed": 12,
+    "scope": [
+      "413 JPEG playback",
+      "415 RAW8 playback",
+      "21312 mixed playback",
+      "GNSS playback for all three formats",
+      "backward/forward seek and reload",
+      "native index/timing readers",
+      "recording fixture",
+      "large synthetic timeline, asynchronous latest-seek image/metadata consistency"
+    ],
+    "initial_failure": "3 GNSS UI tests caught a stale slider after deferred refresh; fixed in flushDatasetPlaybackVisuals and all passed on rerun.",
+    "final_regressions": "regressions-r3.log: 5/5; regressions-r2.log: 8/8; unchanged reader/raw tests passed in r1",
+    "diff_check": "passed"
+  },
+  "evidence_root": "artifacts/viewer-playback-performance-20261203",
+  "logs": [
+    "baseline.log",
+    "optimized-r1.log",
+    "regressions-r1.log",
+    "regressions-r2.log",
+    "regressions-r3.log",
+    "last-tests-r3.log",
+    "final-build-r3.log"
+  ],
+  "limitations": [
+    "User provided only dataset.info and a screenshot, not camera/sensor indexes or payloads; the earlier export-only fallback remains unproven.",
+    "Initial index parsing is still synchronous; this change mainly improves playback, seeking and repeated container validation.",
+    "LiDAR payload reads remain synchronous; a single slow filesystem read can exceed the cooperative work-loop budget.",
+    "No device firmware, SDK, dataset source files or exports were changed. Published Viewer packages are unchanged."
+  ]
+}

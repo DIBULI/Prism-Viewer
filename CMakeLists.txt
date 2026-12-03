@@ -1005,6 +1005,12 @@ if(BUILD_TESTING)
     COMMAND prism-viewer --dataset-playback-self-test
             "${CMAKE_CURRENT_BINARY_DIR}/test-output/dataset-recorder-full"
   )
+  add_test(NAME dataset-playback-performance
+    COMMAND prism-viewer --dataset-performance-self-test
+            "${CMAKE_CURRENT_BINARY_DIR}/test-output/dataset-recorder-full")
+  set_tests_properties(dataset-playback-performance PROPERTIES
+    DEPENDS dataset-recorder-full RUN_SERIAL TRUE TIMEOUT 60
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   add_test(
     NAME main-window-layout
     COMMAND prism-viewer --window-layout-self-test

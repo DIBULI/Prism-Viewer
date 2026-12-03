@@ -3913,6 +3913,8 @@ class MainWindow : public QMainWindow {
             });
     connect(dataset_frame_slider_, &QSlider::valueChanged,
             this, [this](int frame) {
+              // A manual seek invalidates all decode results from the old position.
+              raw_dataset_min_generation_ = raw_dataset_generation_ + 1;
               showDatasetFrame(frame);
               if (!dataset_gnss_independent_view_ && !(dataset_raw8_ && raw_dataset_.ordinal_only) && frame >= 0 &&
                   static_cast<size_t>(frame) < dataset_frame_count_) {
@@ -4174,6 +4176,84 @@ class MainWindow : public QMainWindow {
       show();QApplication::processEvents();grab().save(QString::fromUtf8(shot));
     }
     return true;
+  }
+
+  // Offline benchmark: long indexes with four 1.3M JPEG streams and native
+  // IMU/LiDAR rates. Payloads are test-owned; no device is opened.
+  bool runDatasetPerformanceSelfTest(const QString& directory, QString* report) {
+    loadRecordedDataset(directory, false);
+    if (dataset_frame_count_ != 2 || dataset_playback_data_.lidar_batches.empty() ||
+        dataset_playback_data_.gnss_observations.empty()) return false;
+    const auto root = toFilesystemPath(directory);
+    QImage jpeg(1280, 1024, QImage::Format_RGB32);
+    for (int y=0; y<jpeg.height(); ++y) for (int x=0; x<jpeg.width(); ++x)
+      jpeg.setPixel(x,y,qRgb((x*17+y*3)%256,(x*7+y*11)%256,(x+y*13)%256));
+    const QString jpeg_path=fromFilesystemPath(root/"performance.jpg");
+    if (!jpeg.save(jpeg_path,"JPG",90)) return false;
+    const auto jpeg_bytes=std::filesystem::file_size(root/"performance.jpg");
+    // Two different offsets prevent the single-frame cache from hiding decode work.
+    {std::ifstream in(root/"performance.jpg",std::ios::binary);
+      std::vector<char> bytes((std::istreambuf_iterator<char>(in)),{});
+      std::ofstream out(root/"performance.chunk",std::ios::binary);
+      out.write(bytes.data(),bytes.size());out.write(bytes.data(),bytes.size());}
+    auto lidar=dataset_playback_data_.lidar_batches.front();
+    lidar.container_path=root/"performance.points";lidar.byte_offset=0;
+    lidar.point_count=1143;lidar.byte_size=1143*16;lidar.model=1;
+    {std::ofstream out(lidar.container_path,std::ios::binary);std::vector<char> bytes(lidar.byte_size,0);out.write(bytes.data(),bytes.size());}
+    const auto gnss=dataset_playback_data_.gnss_observations.front();
+    dataset_playback_data_={};dataset_camera_entries_={};
+    constexpr uint64_t base=1700000000000000ULL, seconds=720;
+    auto& data=dataset_playback_data_;
+    for(size_t i=0;i<seconds*30;++i){
+      const auto stamp=base+i*1000000/30;
+      for(size_t c=0;c<4;++c){DatasetImageEntry e;e.absolute_path=fromFilesystemPath(root/"performance.chunk");
+        e.timestamp_us=stamp;e.byte_offset=(i%2)*jpeg_bytes;e.byte_size=jpeg_bytes;e.exposure_us=1000;
+        dataset_camera_entries_[c].push_back(e);}
+      data.timeline.push_back({stamp,DatasetPlaybackEventType::CameraFrame,i});
+    }
+    for(size_t i=0;i<seconds*800;++i){DatasetPlaybackImuSample sample;sample.timestamp_us=base+i*1250;
+      sample.acceleration_m_s2[2]=9.80665;data.onboard_imus[0].push_back(sample);
+      data.timeline.push_back({sample.timestamp_us,DatasetPlaybackEventType::OnboardImu0,i});}
+    for(size_t i=0;i<seconds*200;++i){DatasetPlaybackLidarImuSample sample;sample.timestamp_us=base+i*5000;
+      data.lidar_imu_samples.push_back(sample);data.timeline.push_back({sample.timestamp_us,DatasetPlaybackEventType::LidarImu,i});}
+    for(size_t i=0;i<seconds*175;++i){lidar.timestamp_us=base+i*1000000/175;lidar.batch_id=i;
+      data.lidar_batches.push_back(lidar);data.timeline.push_back({lidar.timestamp_us,DatasetPlaybackEventType::LidarPoints,i});}
+    for(size_t i=0;i<seconds*87;++i){auto row=gnss;row.timestamp_us=base+i*1000000/87;
+      row.received_ms=i*1000/87;row.sequence=i+1;data.gnss_observations.push_back(row);
+      data.timeline.push_back({row.timestamp_us,DatasetPlaybackEventType::GnssObservation,i});}
+    std::stable_sort(data.timeline.begin(),data.timeline.end(),[](const auto& a,const auto& b){return a.timestamp_us<b.timestamp_us;});
+    dataset_frame_count_=dataset_camera_entries_[0].size();
+    dataset_frame_slider_->setRange(0,int(dataset_frame_count_-1));
+    dataset_frame_jump_spin_->setRange(1,int(dataset_frame_count_));
+    resize(1480,940);tabs_->setCurrentWidget(dataset_page_);dataset_sensor_tabs_->setCurrentIndex(0);show();
+    const auto start=std::chrono::steady_clock::now();
+    dataset_frame_slider_->setValue(650*30);
+    const double seek_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    double max_heartbeat_ms=0;auto last=std::chrono::steady_clock::now();size_t beats=0;
+    QTimer heartbeat;connect(&heartbeat,&QTimer::timeout,this,[&]{auto now=std::chrono::steady_clock::now();
+      max_heartbeat_ms=std::max(max_heartbeat_ms,std::chrono::duration<double,std::milli>(now-last).count());last=now;++beats;});
+    const auto presented_before=dataset_presented_frames_;
+    heartbeat.start(10);dataset_playback_rate_=1;setDatasetPlaybackActive(true);
+    const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(4);
+    while(std::chrono::steady_clock::now()<until){QApplication::processEvents();std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+    setDatasetPlaybackActive(false);heartbeat.stop();
+    const auto frame=dataset_current_frame_;
+    const auto imu_cursor=dataset_playback_imu_counts_[0];
+    const auto presented=dataset_presented_frames_-presented_before;
+    // Rapid seek while a four-camera decode is still running. Only the newest
+    // seek may be presented, with image metadata from that exact frame.
+    for(int target:{int(dataset_frame_count_-1),0,12345})dataset_frame_slider_->setValue(target);
+    const auto decode_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+    while(raw_dataset_ready_generation_!=raw_dataset_generation_ && std::chrono::steady_clock::now()<decode_deadline){
+      QApplication::processEvents();std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+    bool images_ok=dataset_displayed_frame_==12345 && raw_dataset_ready_generation_==raw_dataset_generation_ &&
+        dataset_frame_label_->text().contains(describeDatasetTimestamp(datasetFrameTimestamp(12345)));
+    for(const auto& image:dataset_images_)images_ok=images_ok && image.size()==QSize(1280,1024);
+    if(report)*report=QString("events=%1 camera_frames=%2 imu_samples=%3 seek_ms=%4 heartbeat_max_ms=%5 heartbeats=%6 played_frames=%7 imu_cursor=%8 presented=%9 async_seek=%10")
+        .arg(data.timeline.size()).arg(dataset_frame_count_).arg(data.onboard_imus[0].size()).arg(seek_ms,0,'f',2)
+        .arg(max_heartbeat_ms,0,'f',2).arg(beats).arg(frame-650*30).arg(imu_cursor).arg(presented).arg(images_ok);
+    // Keep machine-dependent latency in the report, not a brittle CI threshold.
+    return beats>0 && frame>650*30 && presented>0 && images_ok;
   }
 
   bool runDatasetPlaybackSelfTest(const QString& directory,
@@ -8066,8 +8146,8 @@ class MainWindow : public QMainWindow {
                 :describeDatasetTimestamp(timestamp_us)));
   }
 
-  void resetDatasetPlaybackVisualization() {
-    resetDatasetGnssVisualization();
+  void resetDatasetPlaybackVisualization(bool preserve_gnss = false) {
+    if (!preserve_gnss) resetDatasetGnssVisualization();
     dataset_playback_imu_counts_.fill(0u);
     dataset_playback_lidar_points_ = 0u;
     dataset_playback_lidar_imu_count_ = 0u;
@@ -8186,9 +8266,13 @@ class MainWindow : public QMainWindow {
   }
 
   void seekDatasetGnss(uint64_t timestamp_us) {
-    resetDatasetGnssVisualization();
     const auto& rows=dataset_playback_data_.gnss_observations;
-    for(size_t i=0;i<rows.size()&&rows[i].timestamp_us<=timestamp_us;++i)applyDatasetGnssObservation(i,false);
+    // Forward seeks continue the parser state; only backward seeks rebuild it.
+    // Re-reading the full GNSS history for every slider step is quadratic.
+    if (dataset_gnss_applied_ > rows.size() ||
+        (dataset_gnss_applied_ && rows[dataset_gnss_applied_-1].timestamp_us > timestamp_us))
+      resetDatasetGnssVisualization();
+    for(size_t i=dataset_gnss_applied_;i<rows.size()&&rows[i].timestamp_us<=timestamp_us;++i)applyDatasetGnssObservation(i,false);
     if(dataset_gnss_applied_){
       const QSignalBlocker blocker(dataset_gnss_seek_);dataset_gnss_seek_->setValue(int(dataset_gnss_applied_-1));
       dataset_gnss_view_->setPlaybackAge((timestamp_us-rows[dataset_gnss_applied_-1].timestamp_us)/1000);
@@ -8244,6 +8328,19 @@ class MainWindow : public QMainWindow {
       std::lock_guard<std::mutex> lock(imu_ui_mutex_);
       pending_imu_ui_[sensor] = snapshot;
     }
+    const auto recorded_time = std::chrono::steady_clock::time_point(
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::microseconds(recorded.timestamp_us)));
+    imu_plot_->appendSample(sample, recorded_time);
+    dataset_imu_plot_->appendSample(sample, recorded_time);
+    if (dataset_defer_visuals_) {
+      dataset_imu_visual_dirty_[sensor] = true;
+      return;
+    }
+    updateDatasetImuUi(sensor, snapshot);
+  }
+
+  void updateDatasetImuUi(size_t sensor, const ImuUiSnapshot& snapshot) {
     applyImuUiSnapshot(snapshot);
     imu_table_->item(static_cast<int>(sensor), 10)->setText(
         uiText("not recorded", "未录制"));
@@ -8251,11 +8348,6 @@ class MainWindow : public QMainWindow {
         uiText("dataset", "数据集"));
     imu_table_->item(static_cast<int>(sensor), 12)->setText(
         uiText("dataset", "数据集"));
-    const auto recorded_time = std::chrono::steady_clock::time_point(
-        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-            std::chrono::microseconds(recorded.timestamp_us)));
-    imu_plot_->appendSample(sample, recorded_time);
-    dataset_imu_plot_->appendSample(sample, recorded_time);
     dataset_imu_status_label_->setText(
         uiText("Played | IMU 0: %1/%2 | IMU 1: %3/%4",
                "已回放 | IMU 0：%1/%2 | IMU 1：%3/%4")
@@ -8304,6 +8396,16 @@ class MainWindow : public QMainWindow {
     lidar_point_cloud_widget_->appendPoints(points);
     dataset_lidar_point_cloud_widget_->appendPoints(points);
     dataset_playback_lidar_points_ += points.size();
+    if (dataset_defer_visuals_) {
+      dataset_lidar_visual_pending_ = stream_index;
+      return true;
+    }
+    updateDatasetLidarUi(stream_index);
+    return true;
+  }
+
+  void updateDatasetLidarUi(size_t stream_index) {
+    const auto& batch = dataset_playback_data_.lidar_batches[stream_index];
     const QString model = QString::fromLatin1(
         prism::lidarModelName(static_cast<prism::LidarModel>(batch.model)));
     lidar_status_label_->setText(
@@ -8324,7 +8426,6 @@ class MainWindow : public QMainWindow {
     dataset_lidar_status_label_->setText(lidar_status_label_->text());
     dataset_lidar_status_label_->setStyleSheet(
         lidar_status_label_->styleSheet());
-    return true;
   }
 
   void applyDatasetLidarImuSample(size_t stream_index) {
@@ -8334,6 +8435,10 @@ class MainWindow : public QMainWindow {
     const DatasetPlaybackLidarImuSample& sample =
         dataset_playback_data_.lidar_imu_samples[stream_index];
     dataset_playback_lidar_imu_count_ = stream_index + 1u;
+    if (dataset_defer_visuals_) {
+      dataset_lidar_imu_visual_dirty_ = true;
+      return;
+    }
     const QString model =
         sample.model == static_cast<uint8_t>(prism::LidarModel::Mid360)
             ? QStringLiteral("Mid-360")
@@ -8376,6 +8481,10 @@ class MainWindow : public QMainWindow {
           return false;
         }
         const int frame = static_cast<int>(event.stream_index);
+        if (dataset_defer_visuals_) {
+          dataset_camera_visual_pending_ = frame;
+          return true;
+        }
         const QSignalBlocker blocker(dataset_frame_slider_);
         dataset_frame_slider_->setValue(frame);
         showDatasetFrame(frame);
@@ -8393,10 +8502,37 @@ class MainWindow : public QMainWindow {
         applyDatasetLidarImuSample(event.stream_index);
         return true;
       case DatasetPlaybackEventType::GnssObservation:
-        applyDatasetGnssObservation(event.stream_index);
+        applyDatasetGnssObservation(event.stream_index, !dataset_defer_visuals_);
         return true;
     }
     return false;
+  }
+
+  void flushDatasetPlaybackVisuals() {
+    dataset_defer_visuals_ = false;
+    for (size_t sensor=0; sensor<2; ++sensor) if (dataset_imu_visual_dirty_[sensor]) {
+      ImuUiSnapshot snapshot;
+      {std::lock_guard<std::mutex> lock(imu_ui_mutex_);snapshot=pending_imu_ui_[sensor];}
+      updateDatasetImuUi(sensor, snapshot);
+      dataset_imu_visual_dirty_[sensor] = false;
+    }
+    if (dataset_lidar_visual_pending_) {
+      updateDatasetLidarUi(*dataset_lidar_visual_pending_);
+      dataset_lidar_visual_pending_.reset();
+    }
+    if (dataset_lidar_imu_visual_dirty_) {
+      applyDatasetLidarImuSample(dataset_playback_lidar_imu_count_-1);
+      dataset_lidar_imu_visual_dirty_ = false;
+    }
+    if (dataset_camera_visual_pending_) {
+      dispatchDatasetPlaybackEvent({0, DatasetPlaybackEventType::CameraFrame,
+                                    size_t(*dataset_camera_visual_pending_)});
+      dataset_camera_visual_pending_.reset();
+    }
+    if (dataset_gnss_applied_) {
+      const QSignalBlocker blocker(dataset_gnss_seek_);
+      dataset_gnss_seek_->setValue(int(dataset_gnss_applied_-1));
+    }
   }
 
   void seekDatasetPlaybackToTimestamp(uint64_t timestamp_us) {
@@ -8408,7 +8544,7 @@ class MainWindow : public QMainWindow {
       return;
     }
     if(dataset_gnss_independent_view_){seekDatasetGnss(timestamp_us);updateDatasetPlaybackPositionLabel();return;}
-    resetDatasetPlaybackVisualization();
+    resetDatasetPlaybackVisualization(true);
     if(!dataset_playback_data_.gnss_independent)seekDatasetGnss(timestamp_us);
     for (size_t sensor = 0; sensor < dataset_playback_data_.onboard_imus.size();
          ++sensor) {
@@ -8450,6 +8586,7 @@ class MainWindow : public QMainWindow {
 
   void resetDatasetPlaybackPosition() {
     dataset_playback_timer_->stop();
+    raw_dataset_min_generation_ = raw_dataset_generation_ + 1;
     if (dataset_frame_count_ != 0u && !dataset_gnss_independent_view_) {
       const QSignalBlocker blocker(dataset_frame_slider_);
       dataset_frame_slider_->setValue(0);
@@ -8491,12 +8628,12 @@ class MainWindow : public QMainWindow {
     const long double remaining_us =
         target_wall_us - static_cast<long double>(elapsed_us);
     if (remaining_us <= 0.0L) {
-      dataset_playback_timer_->start(0);
+      dataset_playback_timer_->start(1);
       return;
     }
     const long double rounded_ms = std::ceil(remaining_us / 1000.0L);
     const int delay_ms = static_cast<int>(std::clamp<long double>(
-        rounded_ms, 1.0L,
+        rounded_ms, 16.0L,
         dataset_playback_data_.gnss_observations.empty()?prism_viewer::dataset::kDatasetPlaybackMaximumDelayMs:200));
     dataset_playback_timer_->start(delay_ms);
   }
@@ -8536,20 +8673,25 @@ class MainWindow : public QMainWindow {
         dataset_playback_anchor_timestamp_us_ + scaled_us;
 
     constexpr size_t kMaximumEventsPerUiTurn = 4096u;
+    const auto work_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(8);
+    dataset_defer_visuals_ = true;
     size_t processed = 0u;
     while (dataset_playback_cursor_ <
                activeDatasetTimeline().size() &&
            activeDatasetTimeline()[dataset_playback_cursor_]
                    .timestamp_us <= due_timestamp_us &&
-           processed < kMaximumEventsPerUiTurn) {
+           processed < kMaximumEventsPerUiTurn &&
+           std::chrono::steady_clock::now() < work_deadline) {
       if (!dispatchDatasetPlaybackEvent(
               activeDatasetTimeline()[dataset_playback_cursor_])) {
+        flushDatasetPlaybackVisuals();
         setDatasetPlaybackActive(false);
         return;
       }
       ++dataset_playback_cursor_;
       ++processed;
     }
+    flushDatasetPlaybackVisuals();
     updateDatasetPlaybackPositionLabel();
     if(dataset_gnss_applied_ && (dataset_gnss_independent_view_ || !dataset_playback_data_.gnss_independent)) {
       const auto stamp=dataset_playback_data_.gnss_observations[dataset_gnss_applied_-1].timestamp_us;
@@ -8559,10 +8701,9 @@ class MainWindow : public QMainWindow {
       setDatasetPlaybackActive(false);
       return;
     }
-    if (processed == kMaximumEventsPerUiTurn &&
-        activeDatasetTimeline()[dataset_playback_cursor_]
+    if (activeDatasetTimeline()[dataset_playback_cursor_]
                 .timestamp_us <= due_timestamp_us) {
-      dataset_playback_timer_->start(0);
+      dataset_playback_timer_->start(1);
       return;
     }
     scheduleDatasetPlaybackStep();
@@ -8927,6 +9068,7 @@ class MainWindow : public QMainWindow {
 
   void loadRecordedDataset(const QString& directory, bool show_errors) {
     setDatasetPlaybackActive(false);
+    raw_dataset_min_generation_ = ++raw_dataset_generation_;
     dataset_image_export_available_=false;
     refreshControls();
     const auto root = toFilesystemPath(directory);
@@ -9172,8 +9314,14 @@ class MainWindow : public QMainWindow {
       group->setTitle(uiText("Recorded camera frame set", "已记录的四路相机帧集"));
     raw_dataset_ = {};
     ++raw_dataset_generation_;
+    dataset_images_ = {};
+    for (auto* label : dataset_image_labels_) {
+      label->clearImage(uiText("Decoding image…", "正在解码图像……"));
+      label->setToolTip(QString());
+    }
     dataset_camera_entries_ = std::move(camera_entries);
     dataset_playback_data_ = std::move(playback_data);
+    resetDatasetGnssVisualization();
     dataset_frame_count_ = complete_frames;
     dataset_image_export_available_=has_cameras&&complete_frames>0;
     dataset_playback_cursor_ = 0u;
@@ -9286,16 +9434,15 @@ class MainWindow : public QMainWindow {
       dataset_frame_jump_spin_->setValue(frame + 1);
     }
     if (dataset_raw8_) { showRawDatasetFrame(size_t(frame)); return; }
+    prism_viewer::ui::RawDatasetDecoder::Entries entries{};
+    for (size_t camera = 0; camera < entries.size(); ++camera)
+      entries[camera] = dataset_camera_entries_[camera][frame];
+    submitDatasetImages(size_t(frame), std::move(entries));
+  }
+
+  void updateJpegDatasetFrameLabels(size_t frame) {
     for (size_t camera = 0; camera < dataset_images_.size(); ++camera) {
       const auto& entry = dataset_camera_entries_[camera][frame];
-      QImage image = loadDatasetImage(entry);
-      dataset_images_[camera] = image;
-      if (image.isNull()) {
-        dataset_image_labels_[camera]->clearImage(
-            uiText("Image file missing", "图像文件缺失"));
-      } else {
-        dataset_image_labels_[camera]->setImage(image);
-      }
       dataset_image_labels_[camera]->setToolTip(
           uiText("%1 @ %2 + %3 | actual exposure=%4 us",
                  "%1 @ %2 + %3 | 实际曝光=%4 微秒")
@@ -9317,13 +9464,6 @@ class MainWindow : public QMainWindow {
             .arg(dataset_camera_entries_[1][frame].exposure_us)
             .arg(dataset_camera_entries_[2][frame].exposure_us)
             .arg(dataset_camera_entries_[3][frame].exposure_us));
-    if (dataset_camera_zoom_dialog_->isVisible()) {
-      dataset_camera_zoom_dialog_->setImageSet(
-          dataset_images_, dataset_camera_zoom_dialog_->selectedCamera(),
-          uiText("Dataset frame %1/%2", "数据集帧 %1/%2")
-              .arg(frame + 1)
-              .arg(dataset_frame_count_), {true, true, true, true});
-    }
   }
 
   uint64_t datasetFrameTimestamp(size_t frame) const {
@@ -9366,6 +9506,11 @@ class MainWindow : public QMainWindow {
 
   void showRawDatasetFrame(size_t frame) {
     prism_viewer::ui::RawDatasetDecoder::Entries entries{};
+    unsigned gap_mask = 0;
+    for (size_t c=0; c<4; ++c) if (raw_dataset_.display[frame][c]<0) gap_mask |= 1u<<c;
+    // Never allow an in-flight image to fill a newly entered recording gap.
+    if (gap_mask != raw_dataset_gap_mask_) raw_dataset_min_generation_ = raw_dataset_generation_ + 1;
+    raw_dataset_gap_mask_ = gap_mask;
     bool cleared_image = false;
     for (size_t c = 0; c < entries.size(); ++c) {
       const int index = raw_dataset_.display[frame][c];
@@ -9385,13 +9530,26 @@ class MainWindow : public QMainWindow {
     }
     if (cleared_image && dataset_camera_zoom_dialog_->isVisible())
       dataset_camera_zoom_dialog_->setImageSet(dataset_images_, dataset_camera_zoom_dialog_->selectedCamera(), uiText("Recorded camera images", "相机录制图像"), {true, true, true, true});
+    submitDatasetImages(frame, std::move(entries));
+  }
+
+  void submitDatasetImages(size_t frame, prism_viewer::ui::RawDatasetDecoder::Entries entries) {
+    if (!dataset_playback_active_) raw_dataset_min_generation_ = raw_dataset_generation_ + 1;
     if (!raw_dataset_decoder_) raw_dataset_decoder_ = std::make_unique<prism_viewer::ui::RawDatasetDecoder>(
         [this](prism_viewer::ui::RawDatasetDecoder::Result result) {
           post([this, result = std::move(result)] {
-            if (!dataset_raw8_ || result.generation != raw_dataset_generation_) return;
+            // During playback keep presenting completed frames even if the
+            // decoder is slower than the camera. Seeking/reloading still rejects
+            // stale results. Metadata always belongs to the completed image.
+            if (result.generation < raw_dataset_min_generation_ ||
+                result.generation <= raw_dataset_ready_generation_ ||
+                result.frame >= dataset_frame_count_ || dataset_metadata_only_) return;
             raw_dataset_ready_generation_ = result.generation;
+            ++dataset_presented_frames_;
+            dataset_displayed_frame_ = result.frame;
             dataset_images_ = result.images;
-            updateRawDatasetFrameLabels(size_t(dataset_current_frame_));
+            if (dataset_raw8_) updateRawDatasetFrameLabels(result.frame);
+            else updateJpegDatasetFrameLabels(result.frame);
             for (size_t c = 0; c < 4; ++c) {
               if (!result.errors[c].isEmpty()) {
                 dataset_image_labels_[c]->clearImage(uiText("Image read/decode error: %1", "图像读取／解码错误：%1").arg(result.errors[c]));
@@ -9401,7 +9559,7 @@ class MainWindow : public QMainWindow {
             if (dataset_camera_zoom_dialog_->isVisible()) dataset_camera_zoom_dialog_->setImageSet(dataset_images_, dataset_camera_zoom_dialog_->selectedCamera(), uiText("Recorded camera images", "相机录制图像"), {true, true, true, true});
           });
         });
-    raw_dataset_decoder_->submit(++raw_dataset_generation_, std::move(entries));
+    raw_dataset_decoder_->submit(++raw_dataset_generation_, std::move(entries), frame, dataset_raw8_);
   }
 
   static int64_t cameraMonotonicMs() {
@@ -11192,12 +11350,21 @@ class MainWindow : public QMainWindow {
   // Normal playback is always 1x; only the offline self-test accelerates time.
   double dataset_playback_rate_ = 1.0;
   bool dataset_playback_active_ = false;
+  bool dataset_defer_visuals_ = false;
+  std::array<bool, 2> dataset_imu_visual_dirty_{};
+  bool dataset_lidar_imu_visual_dirty_ = false;
+  std::optional<size_t> dataset_lidar_visual_pending_;
+  std::optional<int> dataset_camera_visual_pending_;
   QString loaded_dataset_root_;
   bool dataset_metadata_only_ = false;
   bool dataset_raw8_ = false;
   prism_viewer::dataset::Raw8Dataset raw_dataset_;
   std::unique_ptr<prism_viewer::ui::RawDatasetDecoder> raw_dataset_decoder_;
   uint64_t raw_dataset_generation_ = 0;
+  uint64_t raw_dataset_min_generation_ = 0;
+  size_t dataset_displayed_frame_ = 0;
+  unsigned raw_dataset_gap_mask_ = 0;
+  uint64_t dataset_presented_frames_ = 0;
   uint64_t raw_dataset_ready_generation_ = 0;
   bool rosbag_export_running_ = false;
   QPlainTextEdit* meta_text_ = nullptr;
@@ -12329,6 +12496,11 @@ int runViewerApplication(int argc, char** argv) {
               << (success ? "PASS" : "FAIL") << " "
               << report.toStdString() << "\n";
     return success ? 0 : 13;
+  }
+  const int performance_test=command_line.indexOf(QStringLiteral("--dataset-performance-self-test"));
+  if(performance_test>=0 && performance_test+1<command_line.size()) {
+    QString report;const bool ok=window.runDatasetPerformanceSelfTest(command_line[performance_test+1],&report);
+    std::cout<<"dataset_performance="<<(ok?"PASS":"FAIL")<<" "<<report.toStdString()<<'\n';return ok?0:30;
   }
   if (command_line.contains(QStringLiteral("--startup-self-test"))) {
     window.show();

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -121,6 +122,9 @@ void loadLidarIndex(const std::filesystem::path& root,
 
   std::ifstream input(path);
   if (!input.is_open()) throw std::runtime_error("cannot open lidar.tum");
+  // Recordings reuse large containers for many batches. Inspect each container
+  // once while loading its immutable index, rather than once per packet.
+  std::map<std::filesystem::path, uint64_t> container_sizes;
   uint64_t line_number = 0;
   uint64_t previous_timestamp_us = 0;
   for (std::string line; std::getline(input, line);) {
@@ -172,12 +176,16 @@ void loadLidarIndex(const std::filesystem::path& root,
                                std::to_string(line_number));
     }
     batch.container_path = (root / relative_path).lexically_normal();
-    std::error_code filesystem_error;
-    const uint64_t container_size =
-        std::filesystem::file_size(batch.container_path, filesystem_error);
-    if (filesystem_error ||
+    auto size = container_sizes.find(batch.container_path);
+    if (size == container_sizes.end()) {
+      std::error_code filesystem_error;
+      const auto bytes = std::filesystem::file_size(batch.container_path, filesystem_error);
+      if (filesystem_error) throw std::runtime_error("invalid lidar container range at line " + std::to_string(line_number));
+      size = container_sizes.emplace(batch.container_path, bytes).first;
+    }
+    if (
         batch.byte_offset > std::numeric_limits<uint64_t>::max() - byte_size ||
-        batch.byte_offset + byte_size > container_size) {
+        batch.byte_offset + byte_size > size->second) {
       throw std::runtime_error("invalid lidar container range at line " +
                                std::to_string(line_number));
     }
