@@ -65,7 +65,8 @@ int main(int argc, char** argv) {
 #if QT_VERSION >= QT_VERSION_CHECK(6,0,0)
     return label->pixmap();
 #else
-    return label->pixmap(Qt::ReturnByValue);
+    const QPixmap* image = label->pixmap();
+    return image ? *image : QPixmap();
 #endif
   };
   require(pixmap(lazy).toImage().pixelColor(0,0)==QColor(Qt::green),"hidden image rendered eagerly");
