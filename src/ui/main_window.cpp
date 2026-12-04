@@ -14,6 +14,9 @@
 #include "dataset/dataset_playback_timing.hpp"
 #include "dataset/rosbag_exporter.hpp"
 #include "dataset/image_sequence_exporter.hpp"
+#include "dataset/common_exporter.hpp"
+#include <QtCore/QEventLoop>
+#include <future>
 #include "dataset/recording_startup_gate.hpp"
 #include "dataset/recording_usb_gate.hpp"
 #include "imu_units.hpp"
@@ -3184,11 +3187,17 @@ class MainWindow : public QMainWindow {
     dataset_export_rosbag_button_ = new QPushButton(
         uiText("Export ROS Bag...", "导出 ROS Bag..."), dataset_page_);
     dataset_export_rosbag_button_->setEnabled(false);
-    dataset_export_images_button_ = new QPushButton(uiText("Export Images...", "导出图片序列……"), dataset_page_);
+    dataset_export_images_button_ = new QPushButton(uiText("Export Data...", "导出数据……"), dataset_page_);
     dataset_export_images_button_->setObjectName(QStringLiteral("datasetExportImagesButton"));
     dataset_export_images_button_->setEnabled(false);
-    dataset_export_images_button_->setToolTip(uiText("Original JPEG / lossless RAW8 PNG with per-camera CSV indexes", "原始 JPEG／无损 RAW8 PNG，附各相机 CSV 索引"));
-    connect(dataset_export_images_button_, &QPushButton::clicked, this, [this] { exportLoadedDatasetImages(); });
+    dataset_export_images_button_->setToolTip(uiText("Images, IMU, LiDAR and RTK/GNSS in common formats", "将相机、IMU、雷达和 RTK/GNSS 导出为通用格式"));
+    auto* data_export_menu = new QMenu(dataset_export_images_button_);
+    dataset_export_common_action_ = data_export_menu->addAction(uiText("Common Directory (Images / CSV / PCD)...", "通用目录（图片／CSV／PCD）……"));
+    dataset_export_common_action_->setObjectName(QStringLiteral("datasetExportCommonAction"));
+    dataset_export_images_action_ = data_export_menu->addAction(uiText("Images Only...", "仅图片序列……"));
+    dataset_export_images_button_->setMenu(data_export_menu);
+    connect(dataset_export_common_action_, &QAction::triggered, this, [this] { exportLoadedDatasetCommon(); });
+    connect(dataset_export_images_action_, &QAction::triggered, this, [this] { exportLoadedDatasetImages(); });
     dataset_metadata_toggle_button_ = new QPushButton(
         uiText("Show Metadata", "显示 Metadata"), dataset_page_);
     dataset_metadata_toggle_button_->setObjectName(
@@ -4144,8 +4153,30 @@ class MainWindow : public QMainWindow {
         reported=message->icon()==QMessageBox::Information;message->accept();
       }
     });
-    dialogs.start(30);dataset_export_images_button_->click();dialogs.stop();
+    dialogs.start(30);dataset_export_images_action_->trigger();dialogs.stop();
     return chose&&reported&&QFileInfo::exists(QDir(destination).filePath(QStringLiteral("export.json")));
+  }
+
+  bool runCommonExportSelfTest(const QString& directory, const QString& parent, bool cancel) {
+    loadRecordedDataset(directory, false);
+    if (!dataset_export_common_action_->isEnabled()) return false;
+    const auto destination=QDir(parent).filePath(QFileInfo(directory).fileName()+QStringLiteral("-common"));
+    if(QFileInfo::exists(destination))return false;
+    bool chose=false,reported=false,cancelled=false;unsigned heartbeats=0;
+    QTimer dialogs;
+    connect(&dialogs,&QTimer::timeout,this,[&] {
+      if(auto* chooser=qobject_cast<QFileDialog*>(QApplication::activeModalWidget())) {
+        if(!chose){chose=true;chooser->setDirectory(parent);QMetaObject::invokeMethod(chooser,"accept",Qt::QueuedConnection);}
+      } else if(auto* message=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+        reported=message->icon()==QMessageBox::Information;message->accept();
+      }
+      if(common_export_running_){++heartbeats;if(cancel&&!cancelled){cancelled=true;close();}}
+    });
+    dialogs.start(5);dataset_export_common_action_->trigger();dialogs.stop();
+    const bool output=QFileInfo::exists(QDir(destination).filePath(QStringLiteral("export.json")));
+    std::cout<<"common_export_heartbeat="<<heartbeats<<" cancelled="<<cancelled<<'\n';
+    return chose&&heartbeats>0&&!common_export_running_&&!rosbag_export_running_&&
+        (cancel?(cancelled&&!output):(reported&&output));
   }
 
   bool runGnssPlaybackSelfTest(const QString& directory) {
@@ -5209,6 +5240,7 @@ class MainWindow : public QMainWindow {
 
  protected:
   void closeEvent(QCloseEvent* event) override {
+    if(common_export_running_){common_export_cancel_=true;event->ignore();return;}
     cors_session_.stop();
     stopWorker();
     dataset_recorder_.stop();
@@ -7526,9 +7558,12 @@ class MainWindow : public QMainWindow {
           !worker_running_ && !rosbag_export_running_);
     }
     if (dataset_validate_button_ != nullptr) {
-      if (dataset_export_images_button_ != nullptr)
-        dataset_export_images_button_->setEnabled(dataset_image_export_available_ && !loaded_dataset_root_.isEmpty() &&
-            !imu_recording && !worker_running_ && !rosbag_export_running_);
+      if (dataset_export_images_button_ != nullptr) {
+        const bool can_export=!loaded_dataset_root_.isEmpty()&&!imu_recording&&!worker_running_&&!rosbag_export_running_;
+        dataset_export_images_button_->setEnabled(can_export);
+        dataset_export_common_action_->setEnabled(can_export);
+        dataset_export_images_action_->setEnabled(can_export&&dataset_image_export_available_);
+      }
       dataset_validate_button_->setEnabled(
           !dataset_recorder_.isActive() && !worker_running_ &&
           !rosbag_export_running_);
@@ -8917,6 +8952,47 @@ class MainWindow : public QMainWindow {
             .arg(validation.warningCount()));
     message.setDetailedText(report);
     message.exec();
+  }
+
+  void exportLoadedDatasetCommon() {
+    if(loaded_dataset_root_.isEmpty()||worker_running_||rosbag_export_running_||dataset_recorder_.isActive()||rawRecordingActive())return;
+    setDatasetPlaybackActive(false);
+    const auto parent=QFileDialog::getExistingDirectory(this,
+        uiText("Choose where to save the common dataset", "选择通用数据集的保存位置"),QFileInfo(loaded_dataset_root_).absolutePath(),
+        QFileDialog::ShowDirsOnly|QFileDialog::DontUseNativeDialog);
+    if(parent.isEmpty()||worker_running_||rosbag_export_running_||dataset_recorder_.isActive()||rawRecordingActive())return;
+    const auto base=QDir(parent).filePath(QFileInfo(loaded_dataset_root_).fileName()+QStringLiteral("-common"));
+    QString output=base;for(unsigned n=2;QFileInfo::exists(output);++n)output=base+QStringLiteral("-%1").arg(n);
+    const auto source=toFilesystemPath(loaded_dataset_root_),destination=toFilesystemPath(output);
+    QProgressDialog progress(uiText("Preparing export...", "正在准备导出……"),uiText("Cancel", "取消"),0,0,this);
+    progress.setWindowTitle(uiText("Export Common Dataset", "导出通用数据集"));progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(0);progress.setAutoClose(false);
+    common_export_cancel_=false;common_export_running_=true;rosbag_export_running_=true;refreshControls();progress.show();
+    // The worker never accesses Qt widgets. Only a small progress mailbox crosses threads.
+    std::mutex mutex;uint64_t count=0;std::string stream;
+    prism_viewer::dataset::CommonExportResult result;
+    try {
+      auto future=std::async(std::launch::async,[&,source,destination] {
+        return prism_viewer::dataset::exportCommonDataset(source,destination,
+            [&](uint64_t n,const std::string& name){std::lock_guard<std::mutex> lock(mutex);count=n;stream=name;},
+            [&]{return common_export_cancel_.load();});
+      });
+      QEventLoop loop;QTimer timer;
+      connect(&timer,&QTimer::timeout,&loop,[&] {
+        if(progress.wasCanceled())common_export_cancel_=true;
+        {std::lock_guard<std::mutex> lock(mutex);if(!stream.empty())progress.setLabelText(
+            uiText("Exporting %1 · %2 records", "正在导出 %1 · %2 条记录").arg(toQString(stream)).arg(count));}
+        if(future.wait_for(std::chrono::milliseconds(0))==std::future_status::ready)loop.quit();
+      });
+      timer.start(50);loop.exec();timer.stop();result=future.get();
+    }catch(const std::exception& e){result.error=e.what();}
+    progress.close();common_export_running_=false;rosbag_export_running_=false;refreshControls();
+    if(result.success)QMessageBox::information(this,uiText("Dataset exported", "数据集已导出"),
+        uiText("Saved to:\n%1\n\nCamera 0/1/2/3: %2 / %3 / %4 / %5 images\nIMU 0/1: %6 / %7 samples\nLiDAR: %8 points in %9 PCD files\nLiDAR IMU: %10 samples\n\nIncludes available RTK/GNSS data, timestamps and device metadata. See export.json and README.txt for missing streams and time domains.",
+               "已保存到：\n%1\n\n相机 0/1/2/3：%2 / %3 / %4 / %5 张\nIMU 0/1：%6 / %7 个样本\n雷达：%8 个点，%9 个 PCD 文件\n雷达 IMU：%10 个样本\n\n包含已录制的 RTK/GNSS 数据、时间戳和设备元数据。缺失数据流和时间域说明见 export.json、README.txt。")
+        .arg(output).arg(result.images[0]).arg(result.images[1]).arg(result.images[2]).arg(result.images[3])
+        .arg(result.imu_samples[0]).arg(result.imu_samples[1]).arg(result.lidar_points).arg(result.lidar_files).arg(result.lidar_imu_samples));
+    else if(!result.cancelled)QMessageBox::warning(this,uiText("Dataset export failed", "数据集导出失败"),toQString(result.error));
   }
 
   void exportLoadedDatasetImages() {
@@ -11342,6 +11418,8 @@ class MainWindow : public QMainWindow {
   QPushButton* dataset_validate_button_ = nullptr;
   QPushButton* dataset_export_rosbag_button_ = nullptr;
   QPushButton* dataset_export_images_button_ = nullptr;
+  QAction* dataset_export_common_action_ = nullptr;
+  QAction* dataset_export_images_action_ = nullptr;
   bool dataset_image_export_available_ = false;
   QPushButton* dataset_metadata_toggle_button_ = nullptr;
   QLabel* dataset_path_label_ = nullptr;
@@ -11407,6 +11485,8 @@ class MainWindow : public QMainWindow {
   uint64_t dataset_presented_frames_ = 0;
   uint64_t raw_dataset_ready_generation_ = 0;
   bool rosbag_export_running_ = false;
+  bool common_export_running_ = false;
+  std::atomic<bool> common_export_cancel_{false};
   QPlainTextEdit* meta_text_ = nullptr;
   QTimer* profile_meta_timer_ = nullptr;
   std::array<QString,4> profile_meta_rows_{};
@@ -12510,6 +12590,11 @@ int runViewerApplication(int argc, char** argv) {
         language.startsWith(QStringLiteral("zh"), Qt::CaseInsensitive));
   }
   MainWindow window;
+  const int common_export_test=command_line.indexOf(QStringLiteral("--common-export-self-test"));
+  if(common_export_test>=0&&common_export_test+2<command_line.size()) {
+    const bool ok=window.runCommonExportSelfTest(command_line[common_export_test+1],command_line[common_export_test+2],command_line.contains(QStringLiteral("--cancel")));
+    std::cout<<"common_export_ui_self_test="<<(ok?"PASS":"FAIL")<<'\n';return ok?0:37;
+  }
   const int image_export_test=command_line.indexOf(QStringLiteral("--image-export-self-test"));
   if(image_export_test>=0&&image_export_test+2<command_line.size()) {
     const bool ok=window.runImageExportSelfTest(command_line[image_export_test+1],command_line[image_export_test+2]);

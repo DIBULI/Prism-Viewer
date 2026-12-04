@@ -12,7 +12,8 @@ parser.add_argument('epoch', type=int)
 parser.add_argument('--output', type=Path)
 args = parser.parse_args()
 assert re.fullmatch('[0-9a-f]{40}', args.revision) and args.epoch > 0
-expected = dict(version='1.4.0', revision=args.revision, build_epoch=args.epoch)
+version = (Path(__file__).resolve().parents[1] / 'VERSION').read_text().strip()
+expected = dict(version=version, revision=args.revision, build_epoch=args.epoch)
 result = subprocess.run([str(Path(args.binary).resolve()), '--build-info'],
                         text=True, capture_output=True, check=True, timeout=20)
 actual = json.loads(result.stdout)

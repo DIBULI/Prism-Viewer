@@ -1,4 +1,4 @@
-# Prism Viewer 1.4.0
+# Prism Viewer 1.4.1
 
 Matches the pinned public **Prism SDK 1.4.0** (core Runtime API 19, Network API 4,
 Profile API 1, CameraControl API 1), Agent 1.3.0 / 1.3.1 / 1.4.0 and Sensor Board 0.5.4. Headers and binaries must
@@ -172,7 +172,7 @@ in the current user's local Qt settings.
 The Viewer does not compile Host SDK sources. The matching binary SDK is
 pinned as the `third_party/Prism-SDK` Git submodule.
 
-Viewer 1.4.0 pins the current SDK **1.4.0** across all platforms.
+Viewer 1.4.1 pins the current SDK **1.4.0** across all platforms.
 The `sdk-runtime` test checks the actual linked/loaded libraries and all required
 extension versions without connecting to hardware.
 The SDK release also provides the aligned C++ RK-local API for applications on
@@ -188,9 +188,10 @@ The package contains:
 - `libprism_usb_sdk.dylib` plus its relocatable `libusb` runtime on Apple
   Silicon macOS, linked from the app's `Contents/Frameworks` directory.
 
-The Viewer and SDK submodule versions must match exactly. Windows, Linux, and
-macOS builds therefore need no device implementation sources or separately installed
-SDK. Clone with submodules enabled:
+Viewer 1.4.1 continues to use the pinned SDK 1.4.0. SDK headers and binaries
+must match that pinned revision; the Viewer version is independent. Windows,
+Linux and macOS builds need no device implementation sources or separately
+installed SDK. Clone with submodules enabled:
 
 ```sh
 git clone --recurse-submodules git@github.com:DIBULI/Prism-Viewer.git
@@ -215,8 +216,8 @@ recording source. Disk queue overflow drops queued whole frames and reports
 the counts. Stop drains the queue and performs full disk readback, decode and
 CRC validation before marking the text manifest complete. A write, source
 sequence or USB-link error is reported without stopping otherwise healthy
-preview streams. The original-RAW8 recording format records cameras only,
-not IMU or GNSS; the separate IMU recorder remains available.
+preview streams. Profile recordings also preserve received IMU and selected
+LiDAR/GNSS streams when available; missing streams remain explicitly absent.
 
 Prism-415RSV0 RAW8 recordings support four-camera grayscale playback, pause/seek,
 full-resolution zoom and full decode/CRC validation. Independent camera counts
@@ -230,6 +231,12 @@ browsing/downloading. SDK downloads preserve original files; optional ROS1/ROS2
 bag conversion runs locally in Viewer. No Web address or login is needed.
 Use an Agent 1.3.0 / 1.3.1 / 1.4.0 build with dataset transfer support; a binary
 without the extension reports unsupported, without HTTP fallback.
+
+**Export Data → Common Directory** converts all recorded sensors to original
+JPEG / lossless RAW8 PNG, per-sample IMU and RTK/GNSS CSV, and LiDAR PCD files.
+It supports 413GSV0, 415RSV0 and 21312V0, retaining timestamps, device serial and
+frame metadata. Conversion runs in the background and can be cancelled.
+See [common directory export](docs/common-export.md) for formats and time domains.
 
 Recorded **Camera**, **IMU**, and **LiDAR** previews have separate tabs; each
 uses the full preview area. Play/pause, speed and the timeline are shared.
@@ -322,8 +329,8 @@ additionally publishes all packaged Viewer archives as a GitHub Release. For
 example:
 
 ```sh
-git tag v1.4.0
-git push origin v1.4.0
+git tag v1.4.1
+git push origin v1.4.1
 ```
 
 All release archives include the Viewer, the matching Prism Host SDK runtime,
@@ -341,12 +348,12 @@ Linux x64 and arm64 releases are built inside Ubuntu 20.04 and require glibc
 Ubuntu 20.04, 22.04, 24.04, and 26.04 containers before publishing it:
 
 ```sh
-tar -xzf Prism-Viewer-1.4.0-linux-x64.tar.gz
-./Prism-Viewer-1.4.0-linux-x64/bin/prism-viewer
+tar -xzf Prism-Viewer-1.4.1-linux-x64.tar.gz
+./Prism-Viewer-1.4.1-linux-x64/bin/prism-viewer
 
 # On an arm64 host:
-tar -xzf Prism-Viewer-1.4.0-linux-arm64.tar.gz
-./Prism-Viewer-1.4.0-linux-arm64/bin/prism-viewer
+tar -xzf Prism-Viewer-1.4.1-linux-arm64.tar.gz
+./Prism-Viewer-1.4.1-linux-arm64/bin/prism-viewer
 ```
 
 The Windows x64 release supports Windows 10 version 1809 or newer and Windows
@@ -363,7 +370,7 @@ glibc and display drivers come from the host.
 ## Documentation
 
 - [Independent LiDAR hardware standby / wake](docs/lidar-power.md)
-- [Viewer 1.4.0 release notes](docs/release-notes/v1.4.0.md)
+- [Viewer 1.4.1 release notes](docs/release-notes/v1.4.1.md)
 - [Viewer 1.3.1 release notes](docs/release-notes/v1.3.1.md)
 - [Viewer 1.3.0 release notes](docs/release-notes/v1.3.0.md)
 - [Viewer 1.3.0 API and behavior changes](docs/update/v1.3.0.md)

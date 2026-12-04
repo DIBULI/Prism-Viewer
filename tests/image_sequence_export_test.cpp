@@ -1,4 +1,5 @@
 #include "dataset/image_sequence_exporter.hpp"
+#include "dataset/common_exporter.hpp"
 #include "common/ui_text.hpp"
 #include "raw_dataset_fixture.hpp"
 #include <QCoreApplication>
@@ -92,6 +93,8 @@ int main(int argc,char** argv){
     auto a=exportImageSequence(legacy,root/"413-images");check(a.success,a.error);check(a.images==std::array<uint64_t,4>{1,1,1,1},"413 counts");
     check(readFile(root/"413-images/camera0/00000000_0.jpg")==jpg,"JPEG bytes changed");
     check(readFile(root/"413-images/camera0/frames.csv").contains(",0,1000,,,,,,"),"unknown metadata fabricated");
+    auto common413=exportCommonDataset(legacy,root/"413-common");check(common413.success,common413.error);
+    check(readFile(root/"413-common/cameras/camera0/00000000_0.jpg")==jpg,"common 413 JPEG changed");
     check(!exportImageSequence(legacy,root/"413-images").success,"overwrite permitted");check(!exportImageSequence(legacy,legacy/"out").success,"source nested export permitted");
     unsigned done=0;auto cancelled=exportImageSequence(legacy,root/"cancelled",[&](uint64_t n,const std::string&){done=unsigned(n);},[&]{return done==1;});
     check(cancelled.cancelled&&!fs::exists(root/"cancelled"),"cancel published partial output");
@@ -103,6 +106,8 @@ int main(int argc,char** argv){
     auto b=exportImageSequence(raw,root/"415-images");check(b.success,b.error);check(b.images==std::array<uint64_t,4>{2,0,2,3},"415 drop/absent counts");
     QImage rawPng(prism_viewer::common::fromFilesystemPath(root/"415-images/camera0/00000000_2000000.png"));check(!rawPng.isNull()&&rawPng.size()==QSize(5120,3072),"415 PNG size");
     for(int y=0;y<rawPng.height();++y)for(int x=0;x<rawPng.width();++x)check(qGray(rawPng.pixel(x,y))==0x83,"415 pixel changed");
+    auto common415=exportCommonDataset(raw,root/"415-common");check(common415.success,common415.error);
+    check(common415.images==b.images&&readFile(root/"415-common/cameras/camera0/00000000_2000000.png")==readFile(root/"415-images/camera0/00000000_2000000.png"),"common 415 PNG/count changed");
     mixed(root/"21312");auto c=exportImageSequence(root/"21312",root/"21312-images");check(c.success,c.error);
     check(readFile(root/"21312-images/camera0/00000000_1234567.jpg")==readFile(root/"21312/camera0.mjpg-stream"),"21312 JPEG changed");
     QImage png(prism_viewer::common::fromFilesystemPath(root/"21312-images/camera1/00000000_1234567.png"));
@@ -110,6 +115,9 @@ int main(int argc,char** argv){
     for(int y=0;y<png.height();++y)for(int x=0;x<png.width();++x)check(qGray(png.pixel(x,y))==32+((size_t(y)*4096+x)/256)%192,"21312 Bayer pixel changed");
     check(readFile(root/"21312-images/export.json").contains("test-serial"),"serial omitted");
     check(readFile(root/"21312-images/camera1/frames.csv").contains(",1234567,1000,2048,7,7,4,0,4096,3072,Bayer8,"),"RAW metadata lost");
+    auto commonMixed=exportCommonDataset(root/"21312",root/"21312-common");check(commonMixed.success,commonMixed.error);
+    for(unsigned camera=0;camera<4;++camera){const auto file="camera"+std::to_string(camera)+"/00000000_1234567"+(camera==1||camera==2?".png":".jpg");
+      check(readFile(root/"21312-common/cameras"/file)==readFile(root/"21312-images"/file),"common mixed image changed");}
     auto info=readFile(root/"21312/dataset.info");info.replace("complete=1","complete=0");raw_fixture::save(root/"21312/dataset.info",info.toStdString());
     check(!exportImageSequence(root/"21312",root/"incomplete").success,"active recording accepted");
     info.replace("complete=0","complete=1");raw_fixture::save(root/"21312/dataset.info",info.toStdString());

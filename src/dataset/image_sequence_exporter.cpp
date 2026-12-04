@@ -136,7 +136,17 @@ ImageSequenceExportResult exportImageSequence(const std::filesystem::path& root,
     need(!output.empty()&&!fs::exists(fs::symlink_status(output)),"Choose a new export directory; existing files will not be replaced");
     need(fs::is_directory(output.parent_path()),"Export parent directory does not exist");
     need(!inside(fs::weakly_canonical(output),fs::canonical(root)),"Export must be outside the source dataset");
+    // Refuse a result assembled while its source recording is being changed.
+    std::map<fs::path,std::pair<uintmax_t,fs::file_time_type>> snapshots;
+    auto watch=[&](const fs::path& p) {
+      if(fs::exists(p)&&!snapshots.count(p)){
+        localFile(p,root);snapshots.emplace(p,std::make_pair(fs::file_size(p),fs::last_write_time(p)));
+      }
+    };
+    watch(root/"dataset.info");
+    for(unsigned c=0;c<4;++c){watch(root/("cam"+std::to_string(c)+".tum"));watch(root/("camera"+std::to_string(c)+".jsonl"));}
     auto data=inspectImageSequence(root,cancelled);
+    for(const auto& camera:data.cameras)for(const auto& entry:camera)watch(common::toFilesystemPath(entry.absolute_path));
     QTemporaryDir stage(common::fromFilesystemPath(output.parent_path()/".prism-image-export-XXXXXX"));need(stage.isValid(),"Cannot create export staging directory");
     const auto dir=common::toFilesystemPath(stage.path());uint64_t done=0;
     QJsonObject receipt{{"format","prism-image-sequence-v1"},{"device_model",QString::fromStdString(data.metadata["device_model"])},
@@ -176,6 +186,10 @@ ImageSequenceExportResult exportImageSequence(const std::filesystem::path& root,
         ++result.images[c];if(progress)progress(++done,"camera"+std::to_string(c));
       }
       need(index.flush(),"Cannot flush image index");receipt.insert(QStringLiteral("camera%1_images").arg(c),double(result.images[c]));
+    }
+    for(const auto& item:snapshots){
+      cancel(cancelled);localFile(item.first,root);
+      need(fs::file_size(item.first)==item.second.first&&fs::last_write_time(item.first)==item.second.second,"Source changed during image export");
     }
     cancel(cancelled);receipt.insert("complete",true);write(dir/"export.json",QJsonDocument(receipt).toJson());
     // No replacement of an existing folder, including one created during export.
