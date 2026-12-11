@@ -46,8 +46,8 @@ jobs:
           set -euo pipefail
           test "$(cat VERSION)" = 1.4.1
           grep -Fq 'project(prism_viewer VERSION 1.4.1 LANGUAGES CXX)' CMakeLists.txt
-          test "$(git -C third_party/Prism-SDK rev-parse HEAD)" = c6d0576065a0169434c98f62970b1db9a2a80c2a
-          test "$(cat third_party/Prism-SDK/VERSION)" = 1.4.0
+          test "$(git -C third_party/Prism-SDK rev-parse HEAD)" = eb7e1269b3976d3f2ed1e6a8b4ea5a97a5ce2c44
+          test "$(cat third_party/Prism-SDK/VERSION)" = 1.4.1
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
           fi
@@ -85,7 +85,7 @@ jobs:
         shell: pwsh
         run: |
           $dll = "third_party/Prism-SDK/runtime/windows-x64/prism_usb_sdk.dll"
-          $expected = "0f74722b807f4894f337c33daf9a9b9347dc116912d861da816b194395abb5e5"
+          $expected = "3dfe79f3e0eb7b0bf9041c8bcc62015fc9770a0508d3c3bbaf5c82dfd0dac281"
           $actual = (Get-FileHash -Algorithm SHA256 $dll).Hash.ToLowerInvariant()
           if ($actual -ne $expected) {
             throw "Bundled prism_usb_sdk.dll checksum mismatch"
@@ -246,13 +246,13 @@ jobs:
             sdk_arch: linux-x64
             sdk_linkage: shared
             sdk_runtime: runtime/linux-x64/libprism_usb_sdk.so
-            sdk_sha256: 73cf402bd1558823480d4363f94ad74f1ec02ac61f8af233ddcf4ad6a1594072
+            sdk_sha256: 3c7d8b431756bbd81e63bedb568298bab2236028219fb00e480b3f89587ec3ad
           - package_arch: arm64
             runner: ubuntu-22.04-arm
             sdk_arch: linux-arm64
             sdk_linkage: static
             sdk_runtime: runtime/linux-arm64/libprism_usb_sdk.a
-            sdk_sha256: 394d841170b591897b26e284144dbe32cd1f4a12377a120f4c18a8b88f31aad7
+            sdk_sha256: 2c8f5c41a069cb0915fbebcf55a49911fd1db9ca5a60ebb3222617a522b500fc
     runs-on: ${{ matrix.runner }}
     container: ubuntu:20.04
     defaults:
@@ -533,7 +533,7 @@ jobs:
           sdk_commit="$(git -C third_party/Prism-SDK rev-parse HEAD)"
           {
             echo "Prism Viewer version: 1.4.1"
-            echo "Prism SDK version: 1.4.0 (Runtime API ABI 19, Network API 4, Profile API 1, CameraControl API 1)"
+            echo "Prism SDK version: 1.4.1 (Runtime API ABI 19, Network API 4, Profile API 1, CameraControl API 1)"
             echo "Prism SDK commit: $sdk_commit"
             echo "Prism SDK linkage: $LINUX_SDK_LINKAGE"
             echo "Prism SDK source: third_party/Prism-SDK/$LINUX_SDK_RUNTIME"
@@ -731,7 +731,7 @@ jobs:
           sdk="third_party/Prism-SDK/runtime/macos-arm64/libprism_usb_sdk.dylib"
           libusb="third_party/Prism-SDK/runtime/macos-arm64/libusb-1.0.0.dylib"
           license="third_party/Prism-SDK/runtime/macos-arm64/libusb-COPYING.txt"
-          sdk_expected="8cfd7a937e4db3ed81a46bbdc763ade67729c9494a47fb2daaaa2a02b2b25b5c"
+          sdk_expected="b8b48828f55231916f5dd26914d23ca2b58eda8e06102e7f025358d30c78f037"
           libusb_expected="30cfce3b736acdd5e3e4d276614d7ef917b42d8eddada4932561198bdd4ae414"
           sdk_actual="$(shasum -a 256 "$sdk" | awk '{print $1}')"
           libusb_actual="$(shasum -a 256 "$libusb" | awk '{print $1}')"

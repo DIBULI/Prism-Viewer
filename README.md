@@ -1,7 +1,7 @@
 # Prism Viewer 1.4.1
 
-Matches the pinned public **Prism SDK 1.4.0** (core Runtime API 19, Network API 4,
-Profile API 1, CameraControl API 1), Agent 1.3.0 / 1.3.1 / 1.4.0 and Sensor Board 0.5.4. Headers and binaries must
+Matches the pinned public **Prism SDK 1.4.1** (core Runtime API 19, Network API 4,
+Profile API 1, CameraControl API 1), Agent 1.3.0 / 1.3.1 / 1.4.0 / 1.4.1 and Sensor Board 0.5.4. Headers and binaries must
 come from the same current package; an older download with the same version
 number is not interchangeable. See [update notes](docs/update/v1.3.0.md).
 
@@ -13,7 +13,7 @@ including the SDK 1.2.1 protocol generation, can use an explicitly selected
 hardware model for the current connection. Viewer never guesses it. Optional
 features explicitly rejected by old firmware are disabled; timeouts, malformed
 responses and incompatible capture formats remain errors. This is device-protocol
-compatibility: keep the bundled SDK 1.4.0 runtime, rather than replacing its DLLs
+compatibility: keep the bundled SDK 1.4.1 runtime, rather than replacing its DLLs
 with SDK 1.2.1 files. Old USB protocols do not imply PRISM-NET/4 network support.
 A missing camera does not stop other camera previews or IMU callbacks.
 
@@ -172,7 +172,7 @@ in the current user's local Qt settings.
 The Viewer does not compile Host SDK sources. The matching binary SDK is
 pinned as the `third_party/Prism-SDK` Git submodule.
 
-Viewer 1.4.1 pins the current SDK **1.4.0** across all platforms.
+Viewer 1.4.1 pins the current SDK **1.4.1** across all platforms.
 The `sdk-runtime` test checks the actual linked/loaded libraries and all required
 extension versions without connecting to hardware.
 The SDK release also provides the aligned C++ RK-local API for applications on
@@ -188,7 +188,7 @@ The package contains:
 - `libprism_usb_sdk.dylib` plus its relocatable `libusb` runtime on Apple
   Silicon macOS, linked from the app's `Contents/Frameworks` directory.
 
-Viewer 1.4.1 continues to use the pinned SDK 1.4.0. SDK headers and binaries
+Viewer 1.4.1 continues to use the pinned SDK 1.4.1. SDK headers and binaries
 must match that pinned revision; the Viewer version is independent. Windows,
 Linux and macOS builds need no device implementation sources or separately
 installed SDK. Clone with submodules enabled:
@@ -229,7 +229,7 @@ The RK download dialog uses the currently connected **USB** device and the
 SDK's raw-file transfer APIs, not HTTP or port 80. Stop RK capture before
 browsing/downloading. SDK downloads preserve original files; optional ROS1/ROS2
 bag conversion runs locally in Viewer. No Web address or login is needed.
-Use an Agent 1.3.0 / 1.3.1 / 1.4.0 build with dataset transfer support; a binary
+Use an Agent 1.3.0 / 1.3.1 / 1.4.0 / 1.4.1 build with dataset transfer support; a binary
 without the extension reports unsupported, without HTTP fallback.
 
 **Export Data → Common Directory** converts all recorded sensors to original

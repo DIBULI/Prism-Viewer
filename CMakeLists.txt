@@ -10,7 +10,7 @@ project(prism_viewer VERSION 1.4.1 LANGUAGES CXX)
 include(cmake/ViewerBuildIdentity.cmake)
 
 # Viewer and its pinned binary SDK are versioned independently.
-set(PRISM_USB_SDK_VERSION "1.4.0")
+set(PRISM_USB_SDK_VERSION "1.4.1")
 
 include(GNUInstallDirs)
 
