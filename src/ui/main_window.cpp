@@ -2908,7 +2908,10 @@ class MainWindow : public QMainWindow {
     auto* lidar_network_root = new QVBoxLayout(lidar_network_group);
     auto* lidar_network_form = new QFormLayout();
     lidar_network_enabled_checkbox_ = new QCheckBox(
-        uiText("Enable end0", "启用 end0"), lidar_network_group);
+        uiText("Enable LiDAR communication", "启用雷达通信"), lidar_network_group);
+    lidar_network_enabled_checkbox_->setToolTip(uiText(
+        "Older Agent builds may also turn off end0 when LiDAR communication is disabled.",
+        "旧版 Agent 可能会在关闭雷达通信时同时关闭 end0。"));
     lidar_network_host_ip_ = new QLineEdit(
         QStringLiteral("192.168.1.5"), lidar_network_group);
     lidar_network_netmask_ = new QLineEdit(
@@ -7467,7 +7470,8 @@ class MainWindow : public QMainWindow {
     const bool lidar_network_controls_enabled =
         device_open && !busy && !upgrading && !cors_active &&
         !client_.streamTransferActive();
-    lidar_power_panel_->setAvailable(lidar_network_controls_enabled,
+    if (!device_open) lidar_communication_enabled_ = true;
+    lidar_power_panel_->setAvailable(lidar_network_controls_enabled && lidar_communication_enabled_,
         !device_open || running || client_.streamTransferActive());
     if (lidar_network_enabled_checkbox_ != nullptr) {
       lidar_network_enabled_checkbox_->setEnabled(
@@ -7482,7 +7486,7 @@ class MainWindow : public QMainWindow {
       lidar_network_apply_button_->setEnabled(
           lidar_network_controls_enabled);
       lidar_network_probe_button_->setEnabled(
-          lidar_network_controls_enabled);
+          lidar_network_controls_enabled && lidar_communication_enabled_);
     }
     if (wifi_hotspot_panel_ != nullptr) {
       wifi_hotspot_panel_->setEnabled(device_open);
@@ -7659,6 +7663,7 @@ class MainWindow : public QMainWindow {
   void updateLidarNetworkStatus(const prism::LidarNetworkStatus& status) {
     post([this, status]() {
       if (lidar_network_status_label_ == nullptr) return;
+      lidar_communication_enabled_ = status.configuration.enabled;
       {
         const QSignalBlocker blocker(lidar_network_enabled_checkbox_);
         lidar_network_enabled_checkbox_->setChecked(
@@ -7673,12 +7678,12 @@ class MainWindow : public QMainWindow {
 
       QString text;
       QString style;
-      if (!status.configuration.enabled) {
-        text = uiText(
-                   "%1 disabled | saved generation %2",
-                   "%1 已禁用 | 已保存代次 %2")
-                   .arg(toQString(status.interface_name))
-                   .arg(status.generation);
+      if (!status.configuration.enabled && status.error_code == 0) {
+        const auto port = status.interface_present && status.link_up
+            ? uiText("%1 enabled", "%1 已启用")
+            : uiText("%1 unavailable", "%1 不可用");
+        text = uiText("LiDAR communication off | %1", "雷达通信已关闭 | %1")
+                   .arg(port.arg(toQString(status.interface_name)));
         style = QStringLiteral(
             "background: #f2f4f7; color: #475467; border: 1px solid #d0d5dd;"
             "border-radius: 6px; padding: 7px 10px; font-weight: 600;");
@@ -7722,6 +7727,7 @@ class MainWindow : public QMainWindow {
       }
       lidar_network_status_label_->setText(text);
       lidar_network_status_label_->setStyleSheet(style);
+      refreshControls();
     });
   }
 
@@ -11391,6 +11397,8 @@ class MainWindow : public QMainWindow {
   QSpinBox* lidar_point_size_spin_ = nullptr;
   QLabel* lidar_status_label_ = nullptr;
   QLabel* lidar_imu_playback_label_ = nullptr;
+  // Use the device readback for probe/power, never an unsaved checkbox edit.
+  bool lidar_communication_enabled_ = true;
   QCheckBox* lidar_network_enabled_checkbox_ = nullptr;
   QLineEdit* lidar_network_host_ip_ = nullptr;
   QLineEdit* lidar_network_netmask_ = nullptr;
