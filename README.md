@@ -1,20 +1,28 @@
-# Prism Viewer 1.4.1
+# Prism Viewer 1.4.2
 
-Matches the pinned public **Prism SDK 1.4.1** (core Runtime API 19, Network API 4,
-Profile API 1, CameraControl API 1), Agent 1.3.0 / 1.3.1 / 1.4.0 / 1.4.1 and Sensor Board 0.5.4. Headers and binaries must
-come from the same current package; an older download with the same version
-number is not interchangeable. See [update notes](docs/update/v1.3.0.md).
+Use **Prism SDK 1.4.2** and **Agent 1.4.2** with this Viewer. The system
+checks the SDK at startup and the device version during connection. Older
+versions fail these checks. The target Sensor Board versions are 0.5.4 on
+413GSV0 and 0.5.5 on 415RSV0. LiDAR discovery runs on the Agent and needs
+no Sensor Board update.
+
+**Find LiDAR** requires the Agent 1.4.2 build that includes the discovery
+command. An earlier 1.4.2 build may connect but lack that command.
+Stop capture, enable LiDAR communication
+and choose **LiDAR → Network → Find LiDAR**. The connected device searches its
+own end0 interface, including when Viewer is connected over USB or Wi-Fi.
+**Confirmed** means a matching Livox Search reply. **Broadcast only** identifies
+a sender of valid Livox status broadcasts with no matching Search reply.
+Check that candidate before use. Neither label proves point clouds are arriving.
+Select a result to fill the target IP. Confirm the host and subnet before
+selecting **Save and apply**. The search leaves the LiDAR's own IP unchanged.
 
 DeviceInfo selects the product automatically; no Linux-only environment switch
 is required. 413GSV0 keeps its existing MJPEG capture and exposure controls. 415RSV0
 requests four-camera external-trigger 2 FPS native RAW8 from matching firmware.
-21312V0 uses its mixed-profile capture entry. Legacy DeviceInfo v3/v4 devices,
-including the SDK 1.2.1 protocol generation, can use an explicitly selected
-hardware model for the current connection. Viewer never guesses it. Optional
-features explicitly rejected by old firmware are disabled; timeouts, malformed
-responses and incompatible capture formats remain errors. This is device-protocol
-compatibility: keep the bundled SDK 1.4.1 runtime, rather than replacing its DLLs
-with SDK 1.2.1 files. Old USB protocols do not imply PRISM-NET/4 network support.
+21312V0 uses its mixed-profile capture entry. Keep the SDK headers and
+runtime from the same build. Device identification and optional capabilities
+are checked after the version handshake.
 A missing camera does not stop other camera previews or IMU callbacks.
 
 **Viewer Update** checks and downloads directly from **dibuli.com**, including newer
@@ -169,10 +177,13 @@ account on the device. The Viewer-side copy is session-only unless
 **Remember password** is explicitly enabled; that option stores the password
 in the current user's local Qt settings.
 
-The Viewer does not compile Host SDK sources. The matching binary SDK is
-pinned as the `third_party/Prism-SDK` Git submodule.
+## Local 1.4.2 SDK
 
-Viewer 1.4.1 pins the current SDK **1.4.1** across all platforms.
+Build with the matching SDK package. This local branch uses Runtime API 19,
+Network API 4 and the separate Find LiDAR API 1. The public 1.4.1 submodule
+lacks the discovery header and runtime. Set `PRISM_USB_SDK_ROOT` to the
+unpacked 1.4.2 directory containing `include/prism` and `runtime/<platform>`.
+
 The `sdk-runtime` test checks the actual linked/loaded libraries and all required
 extension versions without connecting to hardware.
 The SDK release also provides the aligned C++ RK-local API for applications on
@@ -188,19 +199,15 @@ The package contains:
 - `libprism_usb_sdk.dylib` plus its relocatable `libusb` runtime on Apple
   Silicon macOS, linked from the app's `Contents/Frameworks` directory.
 
-Viewer 1.4.1 continues to use the pinned SDK 1.4.1. SDK headers and binaries
-must match that pinned revision; the Viewer version is independent. Windows,
-Linux and macOS builds need no device implementation sources or separately
-installed SDK. Clone with submodules enabled:
+For a local build, use a package for your target platform. This build was
+verified on Apple Silicon. On macOS, use the same SDK directory for CMake
+and the deployment script.
 
 ```sh
-git clone --recurse-submodules git@github.com:DIBULI/Prism-Viewer.git
-```
-
-For an existing checkout, initialize the pinned SDK with:
-
-```sh
-git submodule update --init --recursive
+export PRISM_USB_SDK_ROOT=/absolute/path/to/Prism-SDK
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
 ```
 
 ## Local Datasets
@@ -209,8 +216,8 @@ The automatically selected Prism-415RSV0 live mode can record
 the original four-camera GPU-compressed RAW8 stream over confirmed USB3.
 Select **Record → Four-camera original RAW8** after all four cameras have a
 stable input rate. Each recording creates a timestamped subdirectory. The
-writer accepts1 or2FPS per camera; it does not change the device's frame rate
-or turn a1FPS source into2FPS. The matching 415RSV0 capture entry requests2FPS.
+writer accepts 1 or 2 FPS per camera and preserves the source frame rate.
+The matching 415RSV0 capture entry requests 2 FPS.
 The replaceable preview queue is never used as a
 recording source. Disk queue overflow drops queued whole frames and reports
 the counts. Stop drains the queue and performs full disk readback, decode and
@@ -229,8 +236,8 @@ The RK download dialog uses the currently connected **USB** device and the
 SDK's raw-file transfer APIs, not HTTP or port 80. Stop RK capture before
 browsing/downloading. SDK downloads preserve original files; optional ROS1/ROS2
 bag conversion runs locally in Viewer. No Web address or login is needed.
-Use an Agent 1.3.0 / 1.3.1 / 1.4.0 / 1.4.1 build with dataset transfer support; a binary
-without the extension reports unsupported, without HTTP fallback.
+Use the matching Agent 1.4.2 with dataset transfer support. An unsupported
+extension is reported directly.
 
 **Export Data → Common Directory** converts all recorded sensors to original
 JPEG / lossless RAW8 PNG, per-sample IMU and RTK/GNSS CSV, and LiDAR PCD files.
@@ -323,15 +330,10 @@ LGPL-2.1-or-later; its `libusb-COPYING.txt` license is included under the app's
 
 ## Automated builds and releases
 
-Every push and pull request checks out the pinned SDK submodule, then builds
-and tests Windows x64, Linux x64/arm64, and macOS arm64. A tag matching `v*`
-additionally publishes all packaged Viewer archives as a GitHub Release. For
-example:
-
-```sh
-git tag v1.4.1
-git push origin v1.4.1
-```
+This branch is for local verification. The public SDK submodule and release
+workflow still point to 1.4.1. Before publishing, stage the matching 1.4.2 SDK
+on each platform, update the submodule and workflow checksums, and run the
+full build and test matrix.
 
 All release archives include the Viewer, the matching Prism Host SDK runtime,
 Qt libraries and plugins, compiler runtime libraries, and recursively linked
@@ -348,12 +350,12 @@ Linux x64 and arm64 releases are built inside Ubuntu 20.04 and require glibc
 Ubuntu 20.04, 22.04, 24.04, and 26.04 containers before publishing it:
 
 ```sh
-tar -xzf Prism-Viewer-1.4.1-linux-x64.tar.gz
-./Prism-Viewer-1.4.1-linux-x64/bin/prism-viewer
+tar -xzf Prism-Viewer-1.4.2-linux-x64.tar.gz
+./Prism-Viewer-1.4.2-linux-x64/bin/prism-viewer
 
 # On an arm64 host:
-tar -xzf Prism-Viewer-1.4.1-linux-arm64.tar.gz
-./Prism-Viewer-1.4.1-linux-arm64/bin/prism-viewer
+tar -xzf Prism-Viewer-1.4.2-linux-arm64.tar.gz
+./Prism-Viewer-1.4.2-linux-arm64/bin/prism-viewer
 ```
 
 The Windows x64 release supports Windows 10 version 1809 or newer and Windows

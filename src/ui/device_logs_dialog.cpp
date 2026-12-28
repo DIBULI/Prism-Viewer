@@ -60,8 +60,8 @@ class Dialog final:public QDialog {
       destination_(std::move(destination)),collect_(std::move(collect)) {
     setObjectName("deviceLogsDialog");setWindowTitle(uiText("Export device logs","导出设备日志"));resize(620,240);
     auto* layout=new QVBoxLayout(this);
-    auto* note=new QLabel(uiText("Agent 1.4.0 or later with log export support. Downloads recent service and kernel logs from the current and previous boot over this connection, then compresses them on this computer.",
-      "需要支持日志导出的 Agent 1.4.0 或更高版本。通过当前连接下载本次和上次启动的近期服务、内核日志，在电脑端压缩保存。"),this);
+    auto* note=new QLabel(uiText("Agent 1.4.2 with log export support. Downloads recent service and kernel logs from the current and previous boot over this connection, then compresses them on this computer.",
+      "需要支持日志导出的 Agent 1.4.2。通过当前连接下载本次和上次启动的近期服务、内核日志，在电脑端压缩保存。"),this);
     note->setWordWrap(true);layout->addWidget(note);
     status_=new QLabel(uiText("Reading device logs…","正在读取设备日志……"),this);status_->setObjectName("deviceLogsStatus");
     status_->setWordWrap(true);status_->setTextFormat(Qt::PlainText);status_->setTextInteractionFlags(Qt::TextSelectableByMouse);layout->addWidget(status_);

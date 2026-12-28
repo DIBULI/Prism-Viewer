@@ -41,6 +41,7 @@
 #include "ui/lidar_point_cloud_widget.hpp"
 #include "ui/lidar_rotation_controls.hpp"
 #include "ui/lidar_power_panel.hpp"
+#include "ui/lidar_discovery_dialog.hpp"
 #include "ui/main_window.hpp"
 #include "ui/viewer_update_dialog.hpp"
 #include "update/startup_ack.hpp"
@@ -89,7 +90,6 @@
 #include <QtGui/QWheelEvent>
 #include <QtWidgets/QAbstractItemView>
 #include <QtWidgets/QApplication>
-#include <QtWidgets/QInputDialog>
 #include <QtWidgets/QButtonGroup>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
@@ -2910,8 +2910,8 @@ class MainWindow : public QMainWindow {
     lidar_network_enabled_checkbox_ = new QCheckBox(
         uiText("Enable LiDAR communication", "启用雷达通信"), lidar_network_group);
     lidar_network_enabled_checkbox_->setToolTip(uiText(
-        "Older Agent builds may also turn off end0 when LiDAR communication is disabled.",
-        "旧版 Agent 可能会在关闭雷达通信时同时关闭 end0。"));
+        "Save and apply this setting before searching. The end0 interface stays up when communication is disabled.",
+        "勾选并保存后即可搜索雷达。关闭雷达通信时 end0 仍保持启用。"));
     lidar_network_host_ip_ = new QLineEdit(
         QStringLiteral("192.168.1.5"), lidar_network_group);
     lidar_network_netmask_ = new QLineEdit(
@@ -2939,6 +2939,14 @@ class MainWindow : public QMainWindow {
         uiText("Refresh", "刷新"), lidar_network_group);
     lidar_network_apply_button_ = new QPushButton(
         uiText("Save and apply", "保存并应用"), lidar_network_group);
+    lidar_network_discover_button_ = new QPushButton(
+        uiText("Find LiDAR", "搜索雷达"), lidar_network_group);
+    lidar_network_discover_button_->setObjectName(QStringLiteral("lidarDiscover"));
+    lidar_network_discover_button_->setToolTip(uiText(
+        "Search end0 for Livox devices without saving changes.",
+        "通过设备的 end0 搜索 Livox 雷达，不会自动保存。"));
+    lidar_network_discover_button_->setSizePolicy(
+        QSizePolicy::Expanding, QSizePolicy::Fixed);
     lidar_network_probe_button_ = new QPushButton(
         uiText("Test connection", "测试连接"), lidar_network_group);
     lidar_network_refresh_button_->setSizePolicy(
@@ -2950,7 +2958,8 @@ class MainWindow : public QMainWindow {
     lidar_network_actions->addWidget(lidar_network_refresh_button_, 0, 0);
     lidar_network_actions->addWidget(lidar_network_apply_button_, 0, 1);
     lidar_network_actions->addWidget(
-        lidar_network_probe_button_, 1, 0, 1, 2);
+        lidar_network_probe_button_, 1, 0);
+    lidar_network_actions->addWidget(lidar_network_discover_button_, 1, 1);
     lidar_network_root->addLayout(lidar_network_actions);
     lidar_network_status_label_ = new QLabel(
         uiText("Open a device to read end0 settings",
@@ -3796,6 +3805,8 @@ class MainWindow : public QMainWindow {
             this, [this]() { startLidarNetworkOperation(0); });
     connect(lidar_network_apply_button_, &QPushButton::clicked,
             this, [this]() { startLidarNetworkOperation(1); });
+    connect(lidar_network_discover_button_, &QPushButton::clicked,
+            this, [this]() { startLidarNetworkOperation(3); });
     connect(lidar_network_probe_button_, &QPushButton::clicked,
             this, [this]() { startLidarNetworkOperation(2); });
     connect(host_time_sync_button_, &QPushButton::clicked,
@@ -7200,6 +7211,14 @@ class MainWindow : public QMainWindow {
     try {
       package =
           prism_runtime::inspectSystemUpgradePackage(path.toStdString());
+      if (package.agent_version != PRISM_REQUIRED_USB_SDK_VERSION) {
+        QMessageBox::warning(
+            this, uiText("Agent version mismatch", "Agent 版本不匹配"),
+            uiText("This package targets Agent %1. Select an Agent %2 package.",
+                   "此升级包的 Agent 版本为 %1，请选择 Agent %2 的升级包。")
+                .arg(toQString(package.agent_version), QStringLiteral(PRISM_REQUIRED_USB_SDK_VERSION)));
+        return;
+      }
     } catch (const std::exception& ex) {
       QMessageBox::critical(
           this, uiText("Invalid system update package", "系统升级包无效"),
@@ -7215,9 +7234,9 @@ class MainWindow : public QMainWindow {
             this,
             uiText("Upgrade Prism system", "升级 Prism 系统"),
             (package.format_version == 3
-              ? uiText("Stop capture before updating. This complete package automatically prepares the installer on 1.3.x devices. Keep power connected throughout. When success is confirmed, restart the device once to apply all changes."
+              ? uiText("Stop capture before updating. Keep power connected throughout. When success is confirmed, restart the device once to apply all changes."
                        "\n\nPackage: %1\nAgent: %2\nSensor Board: %3\n\nContinue?",
-                       "请先停止采集。此完整包会自动为 1.3.x 设备准备升级器。全程保持供电；确认升级成功后，整机重启一次即可生效。"
+                       "请先停止采集并保持供电。确认升级成功后，整机重启一次即可生效。"
                        "\n\n升级包：%1\nAgent：%2\nSensor Board：%3\n\n是否继续？")
               : package.format_version == 2
               ? uiText("Stop all capture first. This full package updates Agent, Sensor Board, Web and the network service. The connection will disconnect and reconnect automatically. Application failures roll back Linux files; Sensor Board firmware is not rolled back with them. RTK is not checked or controlled."
@@ -7485,6 +7504,8 @@ class MainWindow : public QMainWindow {
           lidar_network_controls_enabled);
       lidar_network_apply_button_->setEnabled(
           lidar_network_controls_enabled);
+      lidar_network_discover_button_->setEnabled(
+          lidar_network_controls_enabled && lidar_communication_enabled_);
       lidar_network_probe_button_->setEnabled(
           lidar_network_controls_enabled && lidar_communication_enabled_);
     }
@@ -7786,8 +7807,11 @@ class MainWindow : public QMainWindow {
 
     operation_controller_.join();
     lidar_network_operation_running_ = true;
+    lidar_network_status_label_->setStyleSheet(QString());
     lidar_network_status_label_->setText(
-        operation == 0
+        operation == 3
+            ? uiText("Searching for Livox devices on end0...", "正在通过 end0 搜索 Livox 雷达……")
+            : operation == 0
             ? uiText("Reading end0 settings...", "正在读取 end0 设置……")
             : (operation == 1
                    ? uiText("Saving and applying end0 settings...",
@@ -7797,6 +7821,17 @@ class MainWindow : public QMainWindow {
     refreshControls();
     operation_controller_.start([this, operation, configuration]() {
       try {
+        if (operation == 3) {
+          const auto result = withClientIo([this] { return client_.discoverLidars(); });
+          post([this, result]() {
+            prism_viewer::ui::chooseLidarAddress(
+                this, result, *lidar_network_target_ip_, *lidar_network_status_label_,
+                [this] { return client_.isOpen(); });
+            lidar_network_operation_running_ = false;
+            refreshControls();
+          });
+          return;
+        }
         const prism::LidarNetworkStatus status =
             operation == 0
                 ? client_.lidarNetworkStatus()
@@ -7825,7 +7860,10 @@ class MainWindow : public QMainWindow {
           refreshControls();
         });
       } catch (const std::exception& exception) {
-        const QString error = toQString(exception.what());
+        QString error = toQString(exception.what());
+        if (operation == 3 && error.contains(QStringLiteral("requires Agent 1.4.2 with Find LiDAR")))
+          error = uiText("Install the Agent 1.4.2 build with Find LiDAR support on the device.",
+                         "设备端需要安装带“搜索雷达”功能的 Agent 1.4.2。");
         post([this, error]() {
           lidar_network_operation_running_ = false;
           lidar_network_status_label_->setText(
@@ -11406,6 +11444,7 @@ class MainWindow : public QMainWindow {
   QPushButton* lidar_network_refresh_button_ = nullptr;
   QPushButton* lidar_network_apply_button_ = nullptr;
   QPushButton* lidar_network_probe_button_ = nullptr;
+  QPushButton* lidar_network_discover_button_ = nullptr;
   QLabel* lidar_network_status_label_ = nullptr;
   prism_viewer::ui::LidarPowerPanel* lidar_power_panel_=nullptr;
   prism_viewer::LidarPointCloudWidget* lidar_point_cloud_widget_ = nullptr;
@@ -11638,13 +11677,22 @@ int runViewerApplication(int argc, char** argv) {
   app.setOrganizationName(QStringLiteral("Prism"));
   app.setWindowIcon(QIcon(QStringLiteral(":/branding/prism-mark.png")));
   const QStringList command_line = QCoreApplication::arguments();
+  std::string sdk_version;
+  try {
+    sdk_version = prism_runtime::checkedSdkVersion();
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    if (command_line.size() == 1)
+      QMessageBox::critical(nullptr, QStringLiteral("Prism Viewer"), QString::fromUtf8(error.what()));
+    return 43;
+  }
   if(command_line.contains(QStringLiteral("--tls-self-test"))){
     const bool ok=QSslSocket::supportsSsl();
     std::cout<<"Viewer HTTPS runtime="<<(ok?"PASS":"FAIL")<<" "<<QSslSocket::sslLibraryVersionString().toStdString()<<'\n';return ok?0:42;
   }
   if (command_line.contains(QStringLiteral("--version"))) {
     std::cout << "Prism Viewer " << PRISM_VIEWER_VERSION
-              << " | Prism SDK " << PRISM_REQUIRED_USB_SDK_VERSION << '\n';
+              << " | Prism SDK " << sdk_version << '\n';
     return 0;
   }
   const int device_open_self_test =
@@ -12900,6 +12948,11 @@ int runViewerApplication(int argc, char** argv) {
             lidar_sidebar->rect().contains(lidar_tools->geometry()) &&
             scroll->widget()->width() <= scroll->viewport()->width() &&
             sensor_snapshot(lidar_page, QStringLiteral("-lidar-%1").arg(i));
+        if (lidar_layout_ok && names[i] == QStringLiteral("lidarNetworkScroll")) {
+          auto* search = scroll->findChild<QPushButton*>(QStringLiteral("lidarDiscover"));
+          lidar_layout_ok = search && search->isVisibleTo(scroll) &&
+              search->text() == uiText("Find LiDAR", "搜索雷达");
+        }
       }
       lidar_tools->setCurrentIndex(0);
     }

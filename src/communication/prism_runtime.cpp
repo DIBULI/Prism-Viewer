@@ -1,5 +1,6 @@
 #include "communication/prism_runtime.hpp"
 #include "prism/usb/network_runtime_api.hpp"
+#include "prism/usb/lidar_discovery.hpp"
 #include "prism/usb/profile_runtime_api.hpp"
 #include "prism/usb/camera_control_runtime_api.hpp"
 #include "prism/usb/exposure_group_runtime_api.hpp"
@@ -364,6 +365,19 @@ prism::LidarNetworkStatus Client::saveLidarNetworkConfiguration(
     const prism::LidarNetworkConfiguration& configuration) {
   return api_->save_lidar_network_configuration(handle_, configuration);
 }
+static const prism::LidarDiscoveryRuntimeApi* discoveryApi() {
+  const auto get = reinterpret_cast<prism::GetLidarDiscoveryApi>(
+      GetProcAddress(loadModule(), prism::kLidarDiscoveryEntryPoint));
+  const auto* api = get ? get(1) : nullptr;
+  if (!api || api->abi_version != 1 || api->struct_size < sizeof(*api) || !api->discover)
+    throw std::runtime_error("LiDAR discovery requires the matching Viewer SDK 1.4.2");
+  return api;
+}
+
+prism::LidarDiscovery Client::discoverLidars() {
+  return discoveryApi()->discover(handle_);
+}
+
 prism::LidarNetworkStatus Client::probeLidarNetwork() {
   return api_->probe_lidar_network(handle_);
 }
@@ -530,3 +544,28 @@ const char* sensorBoardErrorCodeName(prism::SensorBoardErrorCode c) {
 }  // namespace prism_runtime
 
 #endif
+
+#ifndef _WIN32
+extern "C" const prism::RuntimeApi* prism_usb_sdk_get_runtime_api(uint32_t);
+extern "C" const prism::LidarDiscoveryRuntimeApi* prism_usb_sdk_get_lidar_discovery_api(uint32_t);
+#endif
+
+namespace prism_runtime {
+std::string checkedSdkVersion() {
+#ifdef _WIN32
+  const auto* api = loadApi();
+  discoveryApi();
+#else
+  const auto* api = prism_usb_sdk_get_runtime_api(prism::kRuntimeApiVersion);
+  if (!api || api->abi_version != prism::kRuntimeApiVersion ||
+      api->struct_size != sizeof(*api) || !api->sdk_version ||
+      std::string(api->sdk_version) != PRISM_REQUIRED_USB_SDK_VERSION)
+    throw std::runtime_error("Viewer requires Prism SDK " PRISM_REQUIRED_USB_SDK_VERSION);
+  const auto* discovery = prism_usb_sdk_get_lidar_discovery_api(1);
+  if (!discovery || discovery->abi_version != 1 ||
+      discovery->struct_size < sizeof(*discovery) || !discovery->discover)
+    throw std::runtime_error("Viewer SDK is missing Find LiDAR support");
+#endif
+  return api->sdk_version;
+}
+}  // namespace prism_runtime

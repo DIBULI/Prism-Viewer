@@ -9,6 +9,9 @@
 
 namespace prism_runtime {
 
+// Validate the loaded SDK before exposing controls or reporting --version.
+std::string checkedSdkVersion();
+
 #ifndef _WIN32
 
 using Client = prism::Client;
@@ -134,6 +137,7 @@ class Client {
   prism::LidarNetworkStatus saveLidarNetworkConfiguration(
       const prism::LidarNetworkConfiguration& configuration);
   prism::LidarNetworkStatus probeLidarNetwork();
+  prism::LidarDiscovery discoverLidars();
   prism::Frame readFrame(uint32_t timeout_ms = 3000);
   prism::SystemUpgradeResult upgradeSystem(
       const std::string& package_path,

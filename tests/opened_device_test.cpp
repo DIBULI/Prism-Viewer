@@ -13,8 +13,9 @@ struct FakeClient {
   bool forbid_product=true, reject_native=false;
   bool unsupported_native=false,unsupported_optional=false;
   bool cameraControlPending()const{return false;}
-  prism::HelloInfo hello() { prism::HelloInfo h; h.version="1.2.1"; return h; }
-  prism::DeviceVersions deviceVersions() { prism::DeviceVersions v; v.agent="1.2.1"; return v; }
+  std::string version=PRISM_REQUIRED_USB_SDK_VERSION;
+  prism::HelloInfo hello() { prism::HelloInfo h; h.version=version; return h; }
+  prism::DeviceVersions deviceVersions() { prism::DeviceVersions v; v.agent=version; return v; }
   std::wstring serialNumber() { return L"legacy-test-serial"; }
   std::wstring path() { return L"test-path"; }
   void product() { check(!forbid_product,"maintenance open sent a product command"); }
@@ -46,6 +47,18 @@ static prism::Frame frame(unsigned version,unsigned model=0) {
 }
 int main() {
   try {
+    for (const char* version : {"", "1.4.1", "1.4.2-beta", "1.5.0"}) {
+      FakeClient other;
+      other.version=version;
+      bool read=false, rejected=false;
+      try {
+        (void)readOpenedDeviceSnapshot(other,[&](auto&) {
+          read=true;
+          return parseCompatibleDeviceInfo(frame(5,1));
+        });
+      } catch (const std::runtime_error&) { rejected=true; }
+      check(rejected && !read, "mismatched Agent admitted to device setup");
+    }
     // Valid absent identity defaults to 413, including v5 Unknown; malformed
     // or unsupported identities are still rejected by the parser below.
     for(unsigned version:{3u,4u,5u}) {
@@ -63,7 +76,7 @@ int main() {
     for(unsigned version:{3u,4u}){
       FakeClient old;old.forbid_product=false;old.unsupported_optional=true;
       const auto opened=readOpenedDeviceSnapshot(old,[&](auto&){return parseCompatibleDeviceInfo(frame(version));},prism::DeviceModel::Prism413GSV0);
-      check(!opened.maintenance_only&&opened.legacy_model_selected&&old.legacy==2&&!old.native,"SDK1.2.1 legacy model selection failed");
+      check(!opened.maintenance_only&&opened.legacy_model_selected&&old.legacy==2&&!old.native,"legacy DeviceInfo model selection failed");
     }
     for(unsigned model:{1u,2u,3u}) {
       FakeClient client; client.forbid_product=false;

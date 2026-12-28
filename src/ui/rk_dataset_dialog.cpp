@@ -177,8 +177,8 @@ class Dialog final : public QDialog {
     open_=new QPushButton(uiText("Open downloaded dataset", "打开已下载数据集"),this); actions->addWidget(open_); actions->addStretch();
     cancel_=new QPushButton(uiText("Close", "关闭"),this); actions->addWidget(cancel_); layout->addLayout(actions);
     progress_=new QProgressBar(this); progress_->setRange(0,1000); progress_->setValue(0); layout->addWidget(progress_);
-    status_=new QLabel(uiText("Stop RK capture before refreshing or downloading. No network or Web login is used. The device must run the updated Agent 1.2.0 with dataset transfer support.",
-                              "刷新或下载前请停止 RK 采集；无需网络或网页登录。设备需运行包含数据集传输接口的新版 Agent 1.2.0。"),this);
+    status_=new QLabel(uiText("Stop RK capture before refreshing or downloading. No network or Web login is used. The device must run the matching Agent 1.4.2 with dataset transfer support.",
+                              "刷新或下载前请停止 RK 采集；无需网络或网页登录。设备需运行包含数据集传输接口的Agent 1.4.2。"),this);
     status_->setWordWrap(true); status_->setTextInteractionFlags(Qt::TextSelectableByMouse); layout->addWidget(status_);
     status_->setTextFormat(Qt::PlainText);
     connect(refresh_,&QPushButton::clicked,this,[this]{refresh();});

@@ -5,12 +5,15 @@ if(CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
       "Minimum supported macOS version" FORCE)
 endif()
 
-project(prism_viewer VERSION 1.4.1 LANGUAGES CXX)
+project(prism_viewer VERSION 1.4.2 LANGUAGES CXX)
 
 include(cmake/ViewerBuildIdentity.cmake)
 
-# Viewer and its pinned binary SDK are versioned independently.
-set(PRISM_USB_SDK_VERSION "1.4.1")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" PRISM_SOURCE_VERSION LIMIT_COUNT 1)
+if(NOT PRISM_SOURCE_VERSION STREQUAL PROJECT_VERSION)
+  message(FATAL_ERROR "VERSION and Viewer project version disagree")
+endif()
+set(PRISM_USB_SDK_VERSION "${PROJECT_VERSION}")
 
 include(GNUInstallDirs)
 
@@ -63,14 +66,26 @@ set(CMAKE_AUTOMOC OFF)
 set(CMAKE_AUTORCC OFF)
 set(CMAKE_AUTOUIC OFF)
 
-set(PRISM_USB_SDK_ROOT
-    "${CMAKE_CURRENT_LIST_DIR}/third_party/Prism-SDK"
-    CACHE PATH "Prism Host SDK Git submodule root")
+set(_prism_sdk_default "${CMAKE_CURRENT_LIST_DIR}/third_party/Prism-SDK")
+if(NOT "$ENV{PRISM_USB_SDK_ROOT}" STREQUAL "")
+  set(_prism_sdk_default "$ENV{PRISM_USB_SDK_ROOT}")
+endif()
+set(PRISM_USB_SDK_ROOT "${_prism_sdk_default}" CACHE PATH "Matching Prism Host SDK package root")
+unset(_prism_sdk_default)
 option(PRISM_LINK_STATIC_LINUX_SDK
   "Link the Prism Host SDK implementation statically on Linux" ON)
 set(PRISM_LINUX_SHARED_SDK_RUNTIME "" CACHE FILEPATH
   "Optional Prism Host SDK shared library used when static Linux linking is disabled")
 set(PRISM_USB_SDK_INCLUDE_DIR "${PRISM_USB_SDK_ROOT}/include")
+if(EXISTS "${PRISM_USB_SDK_ROOT}/VERSION")
+  file(STRINGS "${PRISM_USB_SDK_ROOT}/VERSION" PRISM_PACKAGE_VERSION LIMIT_COUNT 1)
+  if(NOT PRISM_PACKAGE_VERSION STREQUAL PRISM_USB_SDK_VERSION)
+    message(FATAL_ERROR "Viewer ${PROJECT_VERSION} requires SDK ${PRISM_USB_SDK_VERSION}, found ${PRISM_PACKAGE_VERSION}")
+  endif()
+endif()
+if(NOT EXISTS "${PRISM_USB_SDK_INCLUDE_DIR}/prism/usb/lidar_discovery.hpp")
+  message(FATAL_ERROR "Set PRISM_USB_SDK_ROOT to the ${PRISM_USB_SDK_VERSION} SDK with Find LiDAR support")
+endif()
 if(NOT EXISTS "${PRISM_USB_SDK_INCLUDE_DIR}/prism/usb/network_runtime_api.hpp")
   message(FATAL_ERROR "Network support requires the matching Prism SDK build; set PRISM_USB_SDK_ROOT to its headers and platform runtime (network API v4).")
 endif()
@@ -234,6 +249,7 @@ add_executable(prism-viewer
   src/ui/lidar_point_cloud_widget.cpp
   src/ui/lidar_rotation_controls.cpp
   src/ui/lidar_power_panel.cpp
+  src/ui/lidar_discovery_dialog.cpp
   src/ui/main_window.cpp
   src/ui/viewer_update_dialog.cpp
   src/update/release.cpp
@@ -1067,6 +1083,17 @@ if(BUILD_TESTING)
     APPEND PROPERTY ENVIRONMENT "PRISM_VIEWER_LANG=en")
   set_property(TEST main-window-layout-zh main-window-layout-compact-zh
     APPEND PROPERTY ENVIRONMENT "PRISM_VIEWER_LANG=zh")
+
+  add_executable(lidar-discovery-dialog-test src/common/ui_text.cpp
+    src/ui/lidar_discovery_dialog.cpp tests/lidar_discovery_dialog_test.cpp)
+  target_include_directories(lidar-discovery-dialog-test PRIVATE src)
+  target_compile_features(lidar-discovery-dialog-test PRIVATE cxx_std_17)
+  target_link_libraries(lidar-discovery-dialog-test PRIVATE prism-viewer-sdk ${QT_PACKAGE}::Widgets)
+  if(MSVC)
+    target_compile_options(lidar-discovery-dialog-test PRIVATE /utf-8)
+  endif()
+  add_test(NAME lidar-discovery-dialog COMMAND lidar-discovery-dialog-test)
+  set_tests_properties(lidar-discovery-dialog PROPERTIES TIMEOUT 20 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
   add_executable(lidar-power-panel-test src/common/ui_text.cpp src/ui/lidar_power_panel.cpp tests/lidar_power_panel_test.cpp)
   target_include_directories(lidar-power-panel-test PRIVATE src)

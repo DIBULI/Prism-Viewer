@@ -72,7 +72,9 @@ if [[ ! -x "${macdeployqt}" ]]; then
   exit 1
 fi
 
+sdk_root="${PRISM_USB_SDK_ROOT:-${root}/third_party/Prism-SDK}"
 cmake_args=(
+  "-DPRISM_USB_SDK_ROOT=${sdk_root}"
   -S "${root}"
   -B "${build_dir}"
   -DCMAKE_BUILD_TYPE=Release
@@ -101,7 +103,7 @@ QT_PLUGIN_PATH="${qt_prefix}/share/qt/plugins" \
   "${app_bundle}" "${qt_prefix}"
 "${root}/scripts/deploy_macos_offscreen_plugin.sh" \
   "${app_bundle}" "${qt_prefix}"
-"${root}/scripts/restore_macos_sdk_runtime.sh" "${app_bundle}"
+"${root}/scripts/restore_macos_sdk_runtime.sh" "${app_bundle}" "${sdk_root}/runtime/macos-arm64"
 "${root}/scripts/fixup_macos_bundle.sh" "${app_bundle}"
 codesign --force --deep --sign - "${app_bundle}"
 "${root}/scripts/verify_macos_bundle.sh" "${app_bundle}"

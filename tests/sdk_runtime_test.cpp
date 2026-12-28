@@ -1,4 +1,5 @@
 #include "prism/usb/runtime_api.hpp"
+#include "prism/usb/lidar_discovery.hpp"
 #include "prism/usb/gnss_reception_runtime_api.hpp"
 #include "prism/usb/network_runtime_api.hpp"
 #include "prism/usb/profile_runtime_api.hpp"
@@ -17,6 +18,7 @@ extern "C" const prism::LidarPowerRuntimeApi* prism_usb_sdk_get_lidar_power_api(
 extern "C" const prism::NetworkRuntimeApi* prism_usb_sdk_get_network_api(uint32_t);
 extern "C" const prism::ProfileRuntimeApi* prism_usb_sdk_get_profile_api(uint32_t);
 extern "C" const prism::DeviceLogRuntimeApi* prism_usb_sdk_get_device_log_api(uint32_t);
+extern "C" const prism::LidarDiscoveryRuntimeApi* prism_usb_sdk_get_lidar_discovery_api(uint32_t);
 #endif
 
 int main() {
@@ -37,9 +39,18 @@ int main() {
 #ifdef _WIN32
     const auto get_logs=reinterpret_cast<prism::GetDeviceLogRuntimeApi>(
         GetProcAddress(module,prism::kDeviceLogRuntimeApiEntryPoint));
+    const auto get_discovery = reinterpret_cast<prism::GetLidarDiscoveryApi>(
+        GetProcAddress(module, prism::kLidarDiscoveryEntryPoint));
 #else
     const auto get_logs=&prism_usb_sdk_get_device_log_api;
+    const auto get_discovery = &prism_usb_sdk_get_lidar_discovery_api;
 #endif
+    const auto* discovery = get_discovery ? get_discovery(1) : nullptr;
+    if (!discovery || discovery->abi_version != 1 ||
+        discovery->struct_size < sizeof(*discovery) || !discovery->discover ||
+        get_discovery(0) || get_discovery(2)) {
+      throw std::runtime_error("LiDAR discovery extension is incomplete");
+    }
     const auto* logs=get_logs?get_logs(1):nullptr;
     if(!logs||logs->abi_version!=1||logs->struct_size!=sizeof(prism::DeviceLogRuntimeApi)||
         !logs->collect||get_logs(0)||get_logs(2))throw std::runtime_error("Device log extension is incomplete");
