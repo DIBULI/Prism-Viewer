@@ -7860,16 +7860,14 @@ class MainWindow : public QMainWindow {
           refreshControls();
         });
       } catch (const std::exception& exception) {
-        QString error = toQString(exception.what());
-        if (operation == 3 && error.contains(QStringLiteral("requires Agent 1.4.2 with Find LiDAR")))
-          error = uiText("Install the Agent 1.4.2 build with Find LiDAR support on the device.",
-                         "设备端需要安装带“搜索雷达”功能的 Agent 1.4.2。");
-        post([this, error]() {
+        const QString error = toQString(exception.what());
+        post([this, error, operation]() {
           lidar_network_operation_running_ = false;
           lidar_network_status_label_->setText(
-              uiText("LiDAR network operation failed: %1",
-                     "LiDAR 网络操作失败：%1")
-                  .arg(error));
+              operation == 3
+                  ? prism_viewer::ui::lidarDiscoveryErrorText(error)
+                  : uiText("LiDAR network operation failed: %1",
+                           "LiDAR 网络操作失败：%1").arg(error));
           lidar_network_status_label_->setStyleSheet(QStringLiteral(
               "background: #fef3f2; color: #b42318; border: 1px solid #fecdca;"
               "border-radius: 6px; padding: 7px 10px; font-weight: 600;"));

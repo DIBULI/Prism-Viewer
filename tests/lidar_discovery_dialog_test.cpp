@@ -20,6 +20,15 @@ void check(bool ok, const char* message) {
 
 void exercise(bool chinese) {
   prism_viewer::common::setChineseUi(chinese);
+  using prism_viewer::ui::lidarDiscoveryErrorText;
+  const auto down = lidarDiscoveryErrorText(
+      QStringLiteral("agent error: end0 LiDAR discovery: Network is down"));
+  check(down.contains("end0") && down.contains(chinese ? "网线" : "cable"),
+        "physical link guidance");
+  check(lidarDiscoveryErrorText(QStringLiteral("TCP Network is down")).contains("TCP"),
+        "distinguish the Viewer connection from the LiDAR port");
+  check(lidarDiscoveryErrorText(QStringLiteral("LiDAR discovery requires Agent 1.4.2 with Find LiDAR support"))
+            .contains("1.4.2"), "unsupported Agent guidance");
   QLineEdit target;
   QLabel status;
   const auto original = QStringLiteral("192.168.1.50");
@@ -31,7 +40,7 @@ void exercise(bool chinese) {
                                          [&] { return connected; });
   };
   show();
-  check(target.text() == original && status.text().contains("end0"), "empty result");
+  check(target.text() == original && status.text().contains("end0") && status.text() != down, "empty result");
   results.broadcast_available = false;
   show();
   check(target.text() == original && status.text().contains(chinese ? "监听不可用" : "unavailable"),

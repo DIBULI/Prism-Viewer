@@ -14,6 +14,17 @@ namespace prism_viewer::ui {
 using common::toQString;
 using common::uiText;
 
+QString lidarDiscoveryErrorText(const QString& detail) {
+  if (detail.endsWith(QStringLiteral("end0 LiDAR discovery: Network is down"),
+                      Qt::CaseInsensitive))
+    return uiText("No Ethernet link on end0. Check the LiDAR power and cable, then search again.",
+                  "雷达网口 end0 未连接。请检查雷达供电和网线后重新搜索。");
+  if (detail.contains(QStringLiteral("requires Agent 1.4.2 with Find LiDAR")))
+    return uiText("Install the Agent 1.4.2 build with Find LiDAR support on the device.",
+                  "设备端需要安装带“搜索雷达”功能的 Agent 1.4.2。");
+  return uiText("LiDAR search failed: %1", "搜索雷达失败：%1").arg(detail);
+}
+
 void chooseLidarAddress(QWidget* parent, const prism::LidarDiscovery& result,
                         QLineEdit& target, QLabel& status,
                         const std::function<bool()>& still_connected) {
