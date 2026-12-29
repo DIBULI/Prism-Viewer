@@ -1,5 +1,6 @@
 #include "common/ui_text.hpp"
 #include "ui/lidar_discovery_dialog.hpp"
+#include "ui/lidar_network_text.hpp"
 #include <QtCore/QTimer>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QDialog>
@@ -18,8 +19,47 @@ void check(bool ok, const char* message) {
   }
 }
 
+void checkNetworkSummary(bool chinese) {
+  using prism_viewer::ui::LidarNetworkOperation;
+  using prism_viewer::ui::lidarNetworkSummary;
+  prism::LidarNetworkStatus network;
+  network.interface_name = "end0";
+  network.configuration.host_ip = "192.168.1.5";
+  network.configuration.lidar_ip = "192.168.1.42";
+  const auto saved = QString::fromUtf8(chinese ? "已保存" : "Saved");
+  for (const bool persisted : {false, true}) {
+    network.persisted = persisted;
+    const auto read = lidarNetworkSummary(network, LidarNetworkOperation::Read);
+    check(read.contains(chinese ? "当前配置" : "Current settings") &&
+              read.contains("end0") && read.contains("192.168.1.5") &&
+              read.contains("192.168.1.42") && !read.contains(saved),
+          "opening or refreshing must not report a save");
+    const auto probe = lidarNetworkSummary(network, LidarNetworkOperation::Probe);
+    check(probe.contains(chinese ? "未收到" : "No response") && !probe.contains(saved),
+          "probing must not report a save");
+    const auto result = lidarNetworkSummary(network, LidarNetworkOperation::Save);
+    check(result.contains(saved) == persisted, "only acknowledge a confirmed write");
+    if (!persisted) {
+      check(result.contains(chinese ? "设备未确认保存" : "Save not confirmed"),
+            "show missing save confirmation");
+    }
+  }
+  network.error_code = 5;
+  check(!lidarNetworkSummary(network, LidarNetworkOperation::Save).contains(saved),
+        "a failed save can return a previously persisted configuration");
+  network.error_code = 0;
+  network.error = "write failed";
+  check(!lidarNetworkSummary(network, LidarNetworkOperation::Save).contains(saved),
+        "do not acknowledge a save with error details");
+  network.error.clear();
+  network.target_reachable = true;
+  check(lidarNetworkSummary(network, LidarNetworkOperation::Probe)
+            .contains(chinese ? "可达" : "reachable"), "successful probe");
+}
+
 void exercise(bool chinese) {
   prism_viewer::common::setChineseUi(chinese);
+  checkNetworkSummary(chinese);
   using prism_viewer::ui::lidarDiscoveryErrorText;
   const auto down = lidarDiscoveryErrorText(
       QStringLiteral("agent error: end0 LiDAR discovery: Network is down"));

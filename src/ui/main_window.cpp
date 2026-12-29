@@ -42,6 +42,7 @@
 #include "ui/lidar_rotation_controls.hpp"
 #include "ui/lidar_power_panel.hpp"
 #include "ui/lidar_discovery_dialog.hpp"
+#include "ui/lidar_network_text.hpp"
 #include "ui/main_window.hpp"
 #include "ui/viewer_update_dialog.hpp"
 #include "update/startup_ack.hpp"
@@ -411,6 +412,7 @@ class SampleRateTracker {
 };
 
 using prism_viewer::ui::ImageViewLabel;
+using prism_viewer::ui::LidarNetworkOperation;
 
 enum class DatasetRecordingMode {
   Full,
@@ -3806,13 +3808,13 @@ class MainWindow : public QMainWindow {
                   .setValue(QStringLiteral("lidar/point_size"), size);
             });
     connect(lidar_network_refresh_button_, &QPushButton::clicked,
-            this, [this]() { startLidarNetworkOperation(0); });
+            this, [this]() { startLidarNetworkOperation(LidarNetworkOperation::Read); });
     connect(lidar_network_apply_button_, &QPushButton::clicked,
-            this, [this]() { startLidarNetworkOperation(1); });
+            this, [this]() { startLidarNetworkOperation(LidarNetworkOperation::Save); });
     connect(lidar_network_discover_button_, &QPushButton::clicked,
-            this, [this]() { startLidarNetworkOperation(3); });
+            this, [this]() { startLidarNetworkOperation(LidarNetworkOperation::Discover); });
     connect(lidar_network_probe_button_, &QPushButton::clicked,
-            this, [this]() { startLidarNetworkOperation(2); });
+            this, [this]() { startLidarNetworkOperation(LidarNetworkOperation::Probe); });
     connect(host_time_sync_button_, &QPushButton::clicked,
             this, [this]() { startHostTimeSync(); });
     connect(system_upgrade_button_, &QPushButton::clicked,
@@ -6308,7 +6310,7 @@ class MainWindow : public QMainWindow {
                       .arg(lidar_error.what()));
       }
       try {
-        updateLidarNetworkStatus(client_.lidarNetworkStatus());
+        updateLidarNetworkStatus(client_.lidarNetworkStatus(), LidarNetworkOperation::Read);
       } catch (const std::exception& lidar_network_error) {
         appendLog(QStringLiteral("LiDAR network status query failed: %1")
                       .arg(lidar_network_error.what()));
@@ -7719,8 +7721,9 @@ class MainWindow : public QMainWindow {
     });
   }
 
-  void updateLidarNetworkStatus(const prism::LidarNetworkStatus& status) {
-    post([this, status]() {
+  void updateLidarNetworkStatus(const prism::LidarNetworkStatus& status,
+                                LidarNetworkOperation operation) {
+    post([this, status, operation]() {
       if (lidar_network_status_label_ == nullptr) return;
       lidar_communication_enabled_ = status.configuration.enabled;
       {
@@ -7763,26 +7766,15 @@ class MainWindow : public QMainWindow {
         style = QStringLiteral(
             "background: #fef3f2; color: #b42318; border: 1px solid #fecdca;"
             "border-radius: 6px; padding: 7px 10px; font-weight: 600;");
-      } else if (!status.target_reachable) {
-        text = uiText(
-                   "Saved | %1 %2 | Mid360 %3",
-                   "已保存 | %1 %2 | Mid360 %3")
-                   .arg(toQString(status.interface_name),
-                        toQString(status.configuration.host_ip),
-                        toQString(status.configuration.lidar_ip));
-        style = QStringLiteral(
-            "background: #f2f4f7; color: #475467; border: 1px solid #d0d5dd;"
-            "border-radius: 6px; padding: 7px 10px; font-weight: 600;");
       } else {
-        text = uiText(
-                   "%1 ready at %2 | Mid360 %3 reachable",
-                   "%1 已就绪：%2 | Mid360 %3 可达")
-                   .arg(toQString(status.interface_name),
-                        toQString(status.configuration.host_ip),
-                        toQString(status.configuration.lidar_ip));
-        style = QStringLiteral(
-            "background: #ecfdf3; color: #027a48; border: 1px solid #abefc6;"
-            "border-radius: 6px; padding: 7px 10px; font-weight: 600;");
+        text = prism_viewer::ui::lidarNetworkSummary(status, operation);
+        style = status.target_reachable && operation != LidarNetworkOperation::Save
+            ? QStringLiteral(
+                  "background: #ecfdf3; color: #027a48; border: 1px solid #abefc6;"
+                  "border-radius: 6px; padding: 7px 10px; font-weight: 600;")
+            : QStringLiteral(
+                  "background: #f2f4f7; color: #475467; border: 1px solid #d0d5dd;"
+                  "border-radius: 6px; padding: 7px 10px; font-weight: 600;");
       }
       lidar_network_status_label_->setText(text);
       lidar_network_status_label_->setStyleSheet(style);
@@ -7817,8 +7809,11 @@ class MainWindow : public QMainWindow {
     });
   }
 
-  void startLidarNetworkOperation(int operation) {
-    if (operation == 3 && (!offersLidarDiscovery() || !lidar_communication_enabled_)) return;
+  void startLidarNetworkOperation(LidarNetworkOperation operation) {
+    if (operation == LidarNetworkOperation::Discover &&
+        (!offersLidarDiscovery() || !lidar_communication_enabled_)) {
+      return;
+    }
     if (!client_.isOpen()) {
       showOpenDeviceHint(QStringLiteral("LiDAR"));
       return;
@@ -7848,11 +7843,11 @@ class MainWindow : public QMainWindow {
     lidar_network_operation_running_ = true;
     lidar_network_status_label_->setStyleSheet(QString());
     lidar_network_status_label_->setText(
-        operation == 3
+        operation == LidarNetworkOperation::Discover
             ? uiText("Searching for Livox devices on end0...", "正在通过 end0 搜索 Livox 雷达……")
-            : operation == 0
+            : operation == LidarNetworkOperation::Read
             ? uiText("Reading end0 settings...", "正在读取 end0 设置……")
-            : (operation == 1
+            : (operation == LidarNetworkOperation::Save
                    ? uiText("Saving and applying end0 settings...",
                             "正在保存并应用 end0 设置……")
                    : uiText("Testing Mid360 connection...",
@@ -7860,7 +7855,7 @@ class MainWindow : public QMainWindow {
     refreshControls();
     operation_controller_.start([this, operation, configuration]() {
       try {
-        if (operation == 3) {
+        if (operation == LidarNetworkOperation::Discover) {
           const auto result = withClientIo([this] { return client_.discoverLidars(); });
           post([this, result]() {
             prism_viewer::ui::chooseLidarAddress(
@@ -7872,21 +7867,21 @@ class MainWindow : public QMainWindow {
           return;
         }
         const prism::LidarNetworkStatus status =
-            operation == 0
+            operation == LidarNetworkOperation::Read
                 ? client_.lidarNetworkStatus()
-                : (operation == 1
+                : (operation == LidarNetworkOperation::Save
                        ? client_.saveLidarNetworkConfiguration(configuration)
                        : client_.probeLidarNetwork());
         post([this, status, operation]() {
           lidar_network_operation_running_ = false;
-          updateLidarNetworkStatus(status);
+          updateLidarNetworkStatus(status, operation);
           appendLogLine(
               QDateTime::currentDateTime().toString(
                   QStringLiteral("HH:mm:ss.zzz ")) +
               QStringLiteral(
                   "LiDAR network operation=%1 interface=%2 host=%3 mask=%4 "
                   "target=%5 link=%6 applied=%7 reachable=%8 persisted=%9 error=%10")
-                  .arg(operation)
+                  .arg(static_cast<int>(operation))
                   .arg(toQString(status.interface_name))
                   .arg(toQString(status.configuration.host_ip))
                   .arg(toQString(status.configuration.netmask))
@@ -7903,7 +7898,7 @@ class MainWindow : public QMainWindow {
         post([this, error, operation]() {
           lidar_network_operation_running_ = false;
           lidar_network_status_label_->setText(
-              operation == 3
+              operation == LidarNetworkOperation::Discover
                   ? prism_viewer::ui::lidarDiscoveryErrorText(error)
                   : uiText("LiDAR network operation failed: %1",
                            "LiDAR 网络操作失败：%1").arg(error));
