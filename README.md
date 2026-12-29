@@ -1,12 +1,14 @@
 # Prism Viewer 1.4.2
 
-Use **Prism SDK 1.4.2** and **Agent 1.4.2** with this Viewer. The system
-checks the SDK at startup and the device version during connection. Older
-versions fail these checks. The target Sensor Board versions are 0.5.4 on
-413GSV0 and 0.5.5 on 415RSV0. LiDAR discovery runs on the Agent and needs
-no Sensor Board update.
+Use the Viewer build of **Prism SDK 1.4.2** with `PRISM_VIEWER_LEGACY_HELLO=ON`.
+The initial host connection also recognizes Agent 1.2.0, 1.2.1, 1.3.0, 1.3.1, 1.4.0 and 1.4.1.
+Features depend on the connected device. The SDK runtime and the target Agent in
+an upgrade package must be 1.4.2. Keep the on-device SDK matched to the Agent.
+The target Sensor Board versions are 0.5.4 on 413GSV0 and 0.5.5 on 415RSV0.
 
-**Find LiDAR** requires the Agent 1.4.2 build that includes the discovery
+**Find LiDAR** is shown only after confirming Agent **1.4.2** on the connected
+device. It stays hidden when disconnected or when the version is unknown.
+The operation requires the Agent 1.4.2 build that includes the discovery
 command. An earlier 1.4.2 build may connect but lack that command.
 Stop capture, enable LiDAR communication
 and choose **LiDAR → Network → Find LiDAR**. The connected device searches its
@@ -177,12 +179,9 @@ account on the device. The Viewer-side copy is session-only unless
 **Remember password** is explicitly enabled; that option stores the password
 in the current user's local Qt settings.
 
-## Local 1.4.2 SDK
+## Pinned 1.4.2 SDK
 
-Build with the matching SDK package. This local branch uses Runtime API 19,
-Network API 4 and the separate Find LiDAR API 1. The public 1.4.1 submodule
-lacks the discovery header and runtime. Set `PRISM_USB_SDK_ROOT` to the
-unpacked 1.4.2 directory containing `include/prism` and `runtime/<platform>`.
+Clone recursively or run `git submodule update --init --recursive`. Viewer uses Runtime API 19, Network API 4 and the separate Find LiDAR API 1. The Viewer libraries under `runtime/viewer` negotiate a supported older Agent for migration. Custom builds should point `PRISM_USB_SDK_ROOT` to the entire matching SDK package.
 
 The `sdk-runtime` test checks the actual linked/loaded libraries and all required
 extension versions without connecting to hardware.
@@ -330,10 +329,7 @@ LGPL-2.1-or-later; its `libusb-COPYING.txt` license is included under the app's
 
 ## Automated builds and releases
 
-This branch is for local verification. The public SDK submodule and release
-workflow still point to 1.4.1. Before publishing, stage the matching 1.4.2 SDK
-on each platform, update the submodule and workflow checksums, and run the
-full build and test matrix.
+Release builds check the 1.4.2 SDK revision, platform library checksums and Viewer version before packaging.
 
 All release archives include the Viewer, the matching Prism Host SDK runtime,
 Qt libraries and plugins, compiler runtime libraries, and recursively linked
@@ -372,6 +368,7 @@ glibc and display drivers come from the host.
 ## Documentation
 
 - [Independent LiDAR hardware standby / wake](docs/lidar-power.md)
+- [Viewer 1.4.2 release notes](docs/release-notes/v1.4.2.md)
 - [Viewer 1.4.1 release notes](docs/release-notes/v1.4.1.md)
 - [Viewer 1.3.1 release notes](docs/release-notes/v1.3.1.md)
 - [Viewer 1.3.0 release notes](docs/release-notes/v1.3.0.md)

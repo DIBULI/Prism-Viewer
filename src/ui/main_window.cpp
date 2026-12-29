@@ -2910,8 +2910,8 @@ class MainWindow : public QMainWindow {
     lidar_network_enabled_checkbox_ = new QCheckBox(
         uiText("Enable LiDAR communication", "启用雷达通信"), lidar_network_group);
     lidar_network_enabled_checkbox_->setToolTip(uiText(
-        "Save and apply this setting before searching. The end0 interface stays up when communication is disabled.",
-        "勾选并保存后即可搜索雷达。关闭雷达通信时 end0 仍保持启用。"));
+        "The end0 interface stays up when communication is disabled.",
+        "关闭雷达通信时 end0 仍保持启用。"));
     lidar_network_host_ip_ = new QLineEdit(
         QStringLiteral("192.168.1.5"), lidar_network_group);
     lidar_network_netmask_ = new QLineEdit(
@@ -2942,6 +2942,8 @@ class MainWindow : public QMainWindow {
     lidar_network_discover_button_ = new QPushButton(
         uiText("Find LiDAR", "搜索雷达"), lidar_network_group);
     lidar_network_discover_button_->setObjectName(QStringLiteral("lidarDiscover"));
+    lidar_network_discover_button_->hide();
+    lidar_network_discover_button_->setEnabled(false);
     lidar_network_discover_button_->setToolTip(uiText(
         "Search end0 for Livox devices without saving changes.",
         "通过设备的 end0 搜索 Livox 雷达，不会自动保存。"));
@@ -2957,9 +2959,11 @@ class MainWindow : public QMainWindow {
         QSizePolicy::Expanding, QSizePolicy::Fixed);
     lidar_network_actions->addWidget(lidar_network_refresh_button_, 0, 0);
     lidar_network_actions->addWidget(lidar_network_apply_button_, 0, 1);
-    lidar_network_actions->addWidget(
-        lidar_network_probe_button_, 1, 0);
-    lidar_network_actions->addWidget(lidar_network_discover_button_, 1, 1);
+    auto* checks = new QHBoxLayout();
+    checks->setSpacing(8);
+    checks->addWidget(lidar_network_probe_button_, 1);
+    checks->addWidget(lidar_network_discover_button_, 1);
+    lidar_network_actions->addLayout(checks, 1, 0, 1, 2);
     lidar_network_root->addLayout(lidar_network_actions);
     lidar_network_status_label_ = new QLabel(
         uiText("Open a device to read end0 settings",
@@ -4094,6 +4098,20 @@ class MainWindow : public QMainWindow {
     maintenance_only_ = false;
     refreshControlsForConnection(true);
     if (!start_button_->isEnabled() || !system_upgrade_button_->isEnabled()) return false;
+    for (const auto* agent : {"", "1.3.1", "1.4.1", "1.4.2", "1.4.2-rc", "1.4.3", "1.4.2"}) {
+      latest_device_versions_.agent = agent;
+      latest_device_versions_valid_ = true;
+      refreshControlsForConnection(true);
+      const bool offered = latest_device_versions_.agent == "1.4.2";
+      if (lidar_network_discover_button_->isHidden() == offered ||
+          lidar_network_discover_button_->isEnabled() != offered ||
+          !lidar_network_probe_button_->isEnabled() ||
+          !lidar_network_apply_button_->isEnabled()) return false;
+    }
+    refreshControlsForConnection(false);
+    refreshControlsForConnection(true);
+    if (!lidar_network_discover_button_->isHidden() ||
+        lidar_network_discover_button_->isEnabled()) return false;
     refreshControls();
     using Speed = prism::UsbLinkSpeed;
     const auto check_controls = [this](bool expected) {
@@ -6194,6 +6212,7 @@ class MainWindow : public QMainWindow {
       return;
     }
 
+    latest_device_versions_valid_ = false;
     bool gps_time_authoritative = false;
     setStatusAppearance(false);
     status_label_->setText(network_options ? uiText("Connecting over TCP", "正在建立网络连接（不加密）") : uiText("Opening USB device", "正在打开 USB 设备"));
@@ -6452,8 +6471,10 @@ class MainWindow : public QMainWindow {
       if (device_info_panel_ != nullptr) {
         device_info_panel_->setVersionError(error);
       }
+      latest_device_versions_valid_ = false;
       appendLog(QStringLiteral("Version refresh failed: %1").arg(error));
     }
+    refreshControls();
   }
 
   void startCapture() {
@@ -7454,7 +7475,15 @@ class MainWindow : public QMainWindow {
     refreshControlsForConnection(client_.isOpen());
   }
 
+  bool offersLidarDiscovery() const {
+    // This command was added in Agent 1.4.2. The SDK and board versions
+    // do not tell us which commands the connected Agent implements.
+    return !maintenance_only_ && latest_device_versions_valid_ &&
+           latest_device_versions_.agent == "1.4.2";
+  }
+
   void refreshControlsForConnection(bool connected) {
+    if (!connected) latest_device_versions_valid_ = false;
     const bool running = worker_running_;
     const bool time_syncing = time_sync_running_;
     const bool wifi_busy = wifi_operation_running_;
@@ -7504,8 +7533,17 @@ class MainWindow : public QMainWindow {
           lidar_network_controls_enabled);
       lidar_network_apply_button_->setEnabled(
           lidar_network_controls_enabled);
+      const bool offer_search = device_open && offersLidarDiscovery();
+      if (!offer_search && !lidar_network_discover_button_->isHidden()) {
+        // Do not leave the prior device's discovery result in the next session.
+        lidar_network_status_label_->setText(connected
+            ? uiText("Refresh end0 settings", "请刷新 end0 设置")
+            : uiText("Open a device to read end0 settings", "打开设备后读取 end0 设置"));
+        lidar_network_status_label_->setStyleSheet(QString());
+      }
+      lidar_network_discover_button_->setVisible(offer_search);
       lidar_network_discover_button_->setEnabled(
-          lidar_network_controls_enabled && lidar_communication_enabled_);
+          offer_search && lidar_network_controls_enabled && lidar_communication_enabled_);
       lidar_network_probe_button_->setEnabled(
           lidar_network_controls_enabled && lidar_communication_enabled_);
     }
@@ -7780,6 +7818,7 @@ class MainWindow : public QMainWindow {
   }
 
   void startLidarNetworkOperation(int operation) {
+    if (operation == 3 && (!offersLidarDiscovery() || !lidar_communication_enabled_)) return;
     if (!client_.isOpen()) {
       showOpenDeviceHint(QStringLiteral("LiDAR"));
       return;
@@ -7826,7 +7865,7 @@ class MainWindow : public QMainWindow {
           post([this, result]() {
             prism_viewer::ui::chooseLidarAddress(
                 this, result, *lidar_network_target_ip_, *lidar_network_status_label_,
-                [this] { return client_.isOpen(); });
+                [this] { return client_.isOpen() && offersLidarDiscovery(); });
             lidar_network_operation_running_ = false;
             refreshControls();
           });
@@ -8042,14 +8081,12 @@ class MainWindow : public QMainWindow {
     });
   }
 
+  // Open and manual refresh run on the UI thread. A queued version update
+  // could otherwise restore the preceding device's capabilities after close.
   void updateDeviceVersions(const prism::DeviceVersions& versions) {
-    post([this, versions]() {
-      latest_device_versions_ = versions;
-      latest_device_versions_valid_ = true;
-      if (device_info_panel_ != nullptr) {
-        device_info_panel_->setVersions(versions);
-      }
-    });
+    latest_device_versions_ = versions;
+    latest_device_versions_valid_ = true;
+    if (device_info_panel_ != nullptr) device_info_panel_->setVersions(versions);
   }
 
   // Call with client I/O ownership. Optional diagnostics must never cause the
@@ -12948,8 +12985,8 @@ int runViewerApplication(int argc, char** argv) {
             sensor_snapshot(lidar_page, QStringLiteral("-lidar-%1").arg(i));
         if (lidar_layout_ok && names[i] == QStringLiteral("lidarNetworkScroll")) {
           auto* search = scroll->findChild<QPushButton*>(QStringLiteral("lidarDiscover"));
-          lidar_layout_ok = search && search->isVisibleTo(scroll) &&
-              search->text() == uiText("Find LiDAR", "搜索雷达");
+          // Layout tests start disconnected, with no confirmed Agent.
+          lidar_layout_ok = search && search->isHidden() && !search->isEnabled();
         }
       }
       lidar_tools->setCurrentIndex(0);

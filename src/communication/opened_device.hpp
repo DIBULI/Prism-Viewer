@@ -11,8 +11,13 @@ OpenedDevice readOpenedDeviceSnapshot(Client& client, ReadInfo read_info,
     prism::DeviceModel legacy_model=prism::DeviceModel::Unknown) {
   OpenedDevice opened;
   opened.hello = client.hello();
-  if (opened.hello.version != PRISM_REQUIRED_USB_SDK_VERSION)
-    throw std::runtime_error("Viewer requires Agent " PRISM_REQUIRED_USB_SDK_VERSION);
+  // Host SDK has verified this peer. Keep firmware target and runtime
+  // checks separate from the versions admitted at device open.
+  const auto& agent = opened.hello.version;
+  if (agent != PRISM_REQUIRED_USB_SDK_VERSION && agent != "1.4.1" &&
+      agent != "1.4.0" && agent != "1.3.1" && agent != "1.3.0" &&
+      agent != "1.2.1" && agent != "1.2.0")
+    throw std::runtime_error("Unsupported Prism Agent version: " + agent);
   try{opened.versions = client.deviceVersions();}
   catch(const std::exception& error){if(!unsupportedFeature(error))throw;opened.versions.agent=opened.hello.version;}
   const auto status = read_info(client);

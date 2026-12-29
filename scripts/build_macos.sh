@@ -103,7 +103,7 @@ QT_PLUGIN_PATH="${qt_prefix}/share/qt/plugins" \
   "${app_bundle}" "${qt_prefix}"
 "${root}/scripts/deploy_macos_offscreen_plugin.sh" \
   "${app_bundle}" "${qt_prefix}"
-"${root}/scripts/restore_macos_sdk_runtime.sh" "${app_bundle}" "${sdk_root}/runtime/macos-arm64"
+"${root}/scripts/restore_macos_sdk_runtime.sh" "${app_bundle}" "${sdk_root}/runtime/viewer/macos-arm64"
 "${root}/scripts/fixup_macos_bundle.sh" "${app_bundle}"
 codesign --force --deep --sign - "${app_bundle}"
 "${root}/scripts/verify_macos_bundle.sh" "${app_bundle}"

@@ -47,7 +47,19 @@ static prism::Frame frame(unsigned version,unsigned model=0) {
 }
 int main() {
   try {
-    for (const char* version : {"", "1.4.1", "1.4.2-beta", "1.5.0"}) {
+    for (const char* version : {"1.2.0","1.2.1","1.3.0","1.3.1","1.4.0","1.4.1","1.4.2"}) {
+      for(unsigned model : {1u,2u}) {
+        FakeClient old;
+        old.version=version;
+        old.forbid_product=false;
+        old.unsupported_native=old.unsupported_optional=true;
+        const auto opened=readOpenedDeviceSnapshot(old,[&](auto&){return parseCompatibleDeviceInfo(frame(5,model));});
+        check(opened.hello.version==version && opened.versions.agent==version, "lost peer version");
+        check(!opened.maintenance_only && old.configuration==1, "could not open confirmed model");
+        check(old.legacy==(model==1?2u:0u), "mixed exposure paths");
+      }
+    }
+    for (const char* version : {"", "1.1.9", "1.2.2", "1.4.1 ", "1.4.2-beta", "1.4.3", "1.5.0"}) {
       FakeClient other;
       other.version=version;
       bool read=false, rejected=false;
