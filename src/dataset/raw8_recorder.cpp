@@ -1,3 +1,4 @@
+#include "common/raw8_codec.hpp"
 #include "dataset/raw8_recorder.hpp"
 #include "dataset/raw8_dataset.hpp"
 #include "communication/profile_frame_metadata.hpp"
@@ -73,7 +74,7 @@ void verifyFileHash(const std::filesystem::path& path,const QByteArray& expected
 }
 struct Raw8Recorder::Impl {
   using Image=prism::capture::ProfileImage;
-  struct Item{std::vector<uint8_t> bytes;unsigned camera;uint32_t id;uint64_t stamp,before;uint32_t transfer;};
+  struct Item{std::vector<uint8_t> bytes;unsigned camera;uint32_t id;uint64_t stamp,before;uint32_t transfer;uint8_t format;};
   Raw8RecordingOptions options;
   mutable std::mutex mutex;
   std::condition_variable wake;
@@ -90,6 +91,7 @@ struct Raw8Recorder::Impl {
   std::array<uint32_t,4> first{},last{};
   uint32_t first_transfer=0,last_transfer=0;
   uint64_t transfers=0;
+  uint8_t raw_format=0; // Fixed by the first valid RAW frame across all cameras.
   std::array<uint8_t,4> timing{};
   std::thread worker;
   bool mixed()const{return options.device_model=="21312V0";}
@@ -146,7 +148,9 @@ struct Raw8Recorder::Impl {
       const auto drops=std::accumulate(state.dropped.begin(),state.dropped.end(),uint64_t(0));
       text<<"format="<<(mixed()?"prism-mixed-dataset-v1":"prism-raw8-dataset-v1")
           <<"\ndevice_model="<<options.device_model<<"\ndevice_serial="<<options.device_serial
-          <<"\ncodec="<<(mixed()?"per-camera-jpeg-and-raw8-rice":"raw8-rice-lossless")<<'\n';
+          <<'\n';
+      const auto codec=raw_format==prism::capture::kRaw8B8G2 ? common::kB8G2Codec : common::kRiceCodec;
+      text<<"codec="<<(mixed()?"per-camera-jpeg-and-raw8-rice":codec)<<'\n';
       if(!mixed())text<<"width=5120\nheight=3072\nsource_bits=8\nfps_per_camera="<<options.fps<<'\n';
       text<<"camera_count=4\nframe_stride=1\ncomplete="<<complete<<"\nbytes="<<state.bytes
           <<"\ndrop_accounting=1\nhas_drops="<<bool(drops)<<"\nframes_complete="<<(!drops&&state.error.empty())
@@ -189,11 +193,14 @@ struct Raw8Recorder::Impl {
       require(c<4&&image.width==width(c)&&image.height==height(c),"Invalid profile recording geometry");
       uint32_t id=0;uint64_t time=0;uint8_t mode=0;
       if(rawCamera(c)){
-        const auto header=parseRaw8Header(p,b.size(),b.size(),kRaw8Rice);
-        require(image.format==kRaw8Rice&&header.camera==c&&header.width==width(c)&&header.height==height(c)&&
+        require(common::isRaw8Format(image.format)&&(!mixed()||image.format==kRaw8Rice)&&
+                (!raw_format||raw_format==image.format),"Unexpected RAW8 recording codec");
+        const auto header=parseRaw8Header(p,b.size(),b.size(),image.format);
+        require(header.camera==c&&header.width==width(c)&&header.height==height(c)&&
           header.timestamp_us==image.timestamp_us&&(!mixed()||header.source_frame_step==sourceStep(c))&&
           (!header.payload_crc_checked||rawCrc32(p+header.bytes,b.size()-header.bytes)==header.encoded_crc),
           "Invalid RAW8 recording frame");
+        raw_format=image.format;
         id=header.frame_id;time=header.timestamp_us;mode=header.timing_mode;
       }else{
         const auto metadata=profileJpegMetadata(p,b.size(),b.size(),c);
@@ -220,7 +227,7 @@ struct Raw8Recorder::Impl {
         state.closing=true;state.error="RAW8 recording queue full; recording stopped without eviction";
         wake.notify_all();return;
       }
-      queue.push_back({b,c,id,time,pending[c],image.frame_id});pending[c]=0;state.queued_bytes+=b.size();wake.notify_all();
+      queue.push_back({b,c,id,time,pending[c],image.frame_id,image.format});pending[c]=0;state.queued_bytes+=b.size();wake.notify_all();
     }catch(const std::exception& e){fail(e.what());}
     catch(...){fail("RAW8 recording allocation failure");}
   }
@@ -291,7 +298,7 @@ struct Raw8Recorder::Impl {
         const auto c=item.camera;const auto* p=item.bytes.data();
         uint32_t raw_crc=0,encoded_crc=0,trigger=0;uint8_t mode=0;
         if(rawCamera(c)){
-          const auto header=prism::capture::parseRaw8Header(p,item.bytes.size(),item.bytes.size(),prism::capture::kRaw8Rice);
+          const auto header=prism::capture::parseRaw8Header(p,item.bytes.size(),item.bytes.size(),item.format);
           require(!header.payload_crc_checked||prism::capture::rawCrc32(p+header.bytes,item.bytes.size()-header.bytes)==header.encoded_crc,
                   "RAW8 encoded CRC mismatch");
           raw_crc=header.raw_crc;encoded_crc=header.encoded_crc;trigger=header.trigger_sequence;mode=header.timing_mode;

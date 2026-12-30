@@ -60,6 +60,45 @@ int main() {
       for(unsigned c=0;c<4;++c) CHECK(bool(d.frames[c])==bool(mask&(1u<<c)));
       CHECK(!box.presented(3));
     }
+    // A fully received B8G2 group may finish after the next trigger.
+    box.reset(6);
+    auto start = [&](unsigned id, unsigned count=4) {
+      uint64_t token=0;
+      for(unsigned c=0;c<count;++c) {
+        auto r=box.arrive({id,100*id,true},6,15,500*id,uint8_t(1u<<c));
+        CHECK(r.token && (!token || token==r.token));
+        token=r.token;
+      }
+      return token;
+    };
+    auto first=start(1);
+    for(unsigned c=0;c<3;++c) CHECK(!box.publish(first,6,c,10+c));
+    auto second=start(2);
+    CHECK(!box.publish(second,6,0,20));
+    CHECK(box.publish(first,6,3,13));
+    d=box.take(6);
+    for(unsigned c=0;c<4;++c) CHECK(d.frames[c]==int(10+c));
+    CHECK(!d.warnings && !box.presented(6));
+    // The newer group can win, and late completions cannot rewind the UI.
+    auto third=start(3);
+    for(unsigned c=0;c<4;++c) box.publish(third,6,c,30+c);
+    d=box.take(6);
+    for(unsigned c=0;c<4;++c) CHECK(d.frames[c]==int(30+c));
+    CHECK(!box.presented(6));
+    for(unsigned c=1;c<4;++c) CHECK(!box.publish(second,6,c,20+c));
+    // An absent camera still releases the available frames on the next
+    // trigger. A received but stalled camera is bounded to one second.
+    auto partial=start(4,3);
+    CHECK(!box.publish(partial,6,2,42));
+    auto slow=start(5);
+    d=box.take(6); CHECK(d.frames[2]==42 && d.unfinished==11 && !box.presented(6));
+    CHECK(!box.publish(slow,6,0,50));
+    auto tail=start(6);
+    CHECK(!box.expire(6,3499) && box.expire(6,3500));
+    d=box.take(6); CHECK(d.frames[0]==50 && !box.presented(6));
+    CHECK(!box.publish(slow,6,1,51));
+    start(7);box.reset(7);
+    CHECK(!box.publish(tail,6,0,60) && !box.expire(7,9999));
     // Concurrent workers complete one group; exactly one callback is posted.
     for(unsigned round=0;round<500;++round) {
       box.reset(4);

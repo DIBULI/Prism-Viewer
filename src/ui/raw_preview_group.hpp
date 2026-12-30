@@ -1,15 +1,14 @@
 #pragma once
 #include "grouped_preview_mailbox.hpp"
 #include "prism/usb/profile_video.hpp"
-#include <cstring>
+#include "common/raw8_codec.hpp"
 
 namespace prism_viewer::ui {
 // Scheduling hint only. Never display this metadata or pixels before the
 // existing full RAW decoder has decoded the envelope and checked camera identity.
 inline std::optional<PreviewGroupKey> rawPreviewGroupHint(
     const std::vector<uint8_t>& bytes, unsigned camera, uint8_t format) {
-  const bool rice = format == prism::capture::kRaw8Rice;
-  if (!rice) return {};
+  if (!common::isRaw8Format(format)) return {};
   try {
     const auto h=prism::capture::parseRaw8Header(bytes.data(),bytes.size(),bytes.size(),format);
     const auto* p=bytes.data();

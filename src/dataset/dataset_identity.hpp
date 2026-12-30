@@ -1,5 +1,6 @@
 #pragma once
 
+#include "common/raw8_codec.hpp"
 #include <QtCore/QByteArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
@@ -54,8 +55,7 @@ inline DatasetIdentity readDatasetIdentity(const std::filesystem::path& root) {
     };
     declared = field("device_model");
     legacy = field("model");
-    result.raw8_recording = object.value(QStringLiteral("codec")).toString() ==
-                            QStringLiteral("raw8-rice-lossless");
+    result.raw8_recording = common::raw8Format(object.value(QStringLiteral("codec")).toString().toStdString()) != 0;
   } else {
     std::istringstream lines(bytes.toStdString());
     std::map<std::string, QString> models;
@@ -68,7 +68,7 @@ inline DatasetIdentity readDatasetIdentity(const std::filesystem::path& root) {
       if (key == "format") result.mixed_recording =
           value.mid(separator + 1).trimmed() == QStringLiteral("prism-mixed-dataset-v1");
       if (key == "codec") result.raw8_recording =
-          value.mid(separator + 1).trimmed() == QStringLiteral("raw8-rice-lossless");
+          common::raw8Format(value.mid(separator + 1).trimmed().toStdString()) != 0;
       if (key != "device_model" && key != "model") continue;
       if (!models.emplace(key, value.mid(separator + 1).trimmed()).second)
         throw std::runtime_error("Duplicate dataset model field");

@@ -35,6 +35,24 @@ int main(int argc,char**argv){QCoreApplication app(argc,argv);try{
     RawPreviewMetadata m;m.source_frame=999;try{decodeRawPreview(bytes,QSize(320,192),camera,codec,&m);return false;}
     catch(const std::exception&){return m.source_frame==999;}};
   check(rejects(wire,1,format)&&rejects(wire,2,4)&&rejects(wire,2,prism::capture::kRaw8Zstd),"camera/retired/CPU codec guard");
+  {
+    constexpr auto b8g2=prism::capture::kRaw8B8G2;
+    auto compressed=b8g2Constant(2,19,2345678);
+    compressed[38]=4;put(compressed,52,456);sealHeader(compressed);
+    const auto group=rawPreviewGroupHint(compressed,2,b8g2);
+    check(group&&group->group_id==456&&group->timestamp==2345678,"B8G2 group hint");
+    check(!rawPreviewGroupHint(compressed,2,format)&&rejects(compressed,2,format)&&
+          rejects(wire,2,b8g2),"crossed wire format");
+    auto thumb=decodeRawPreview(compressed,QSize(320,192),2,b8g2);
+    check(thumb.size()==QSize(320,192)&&thumb.constScanLine(16)[11]==0x83,"compressed B8G2 thumbnail");
+    compressed.back()^=1;
+    check(rejects(compressed,2,b8g2),"B8G2 corruption accepted");
+    // Literal payload with the current header-only integrity mode.
+    compressed.resize(80);compressed.insert(compressed.end(),4,0);
+    compressed.insert(compressed.end(),pixels.begin(),pixels.end());
+    put(compressed,56,uint32_t(compressed.size()-80));metadataOnly(compressed);
+    check(decodeRawPreview(compressed,{},2,b8g2)==full,"B8G2 full-resolution pixels");
+  }
   wire[38]=4;put(wire,52,456);put(wire,28,64000);put(wire,32,2048);sealHeader(wire);
   const auto hint=rawPreviewGroupHint(wire,2,format);
   check(hint&&hint->group_id==456&&hint->timestamp==2345678,"true group hint");

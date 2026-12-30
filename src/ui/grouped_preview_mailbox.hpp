@@ -17,8 +17,8 @@ struct PreviewGroupKey {
   }
 };
 
-// Display-only barrier, downstream of transport ACK/recording. One current
-// group, one pending UI batch, one queued drain. No device-time rewriting.
+// Display-only barrier downstream of ACK/recording. One current group,
+// one optional group finishing decode, one pending UI batch, one queued drain.
 template <typename Frame>
 class GroupedPreviewMailbox {
  public:
@@ -33,16 +33,19 @@ class GroupedPreviewMailbox {
   void reset(uint64_t generation) {
     std::lock_guard<std::mutex> lock(mutex_);
     generation_ = generation;
-    current_ = {}; ready_ = {}; last_ = {};
+    current_ = {}; finishing_ = {}; ready_ = {}; last_ = {};
     posted_ = presenting_ = warning_dirty_ = false;
     warnings_ = 0; unfinished_ = 0; warning_source_ = 0;
   }
   Arrival arrive(PreviewGroupKey key, uint64_t generation, uint8_t expected,
-                 int64_t now_ms) {
+                 int64_t now_ms, uint8_t overlap_lanes = 0) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (generation != generation_ || !(expected & 15)) return {};
-    if (last_ && key == *last_)
-      return {current_ && !current_->closed ? current_->token : 0, false};
+    if (last_ && key == *last_) {
+      if (!current_ || current_->closed) return {};
+      current_->overlap_lanes |= overlap_lanes;
+      return {current_->token, false};
+    }
     if (last_) {
       // Both paths use real shared IDs. Timestamps may step during time sync,
       // but a same-ID/different-time frame must never join this group.
@@ -51,23 +54,36 @@ class GroupedPreviewMailbox {
           (!delta || delta >= 0x80000000u))
         return {};
     }
-    if (current_ && !current_->closed) retireIncomplete();
-    else if (ready_ || presenting_) warn(0, last_ ? last_->group_id : key.group_id);
+    if (finishing_) retireFinishing();
+    if (current_ && !current_->closed) {
+      // B8G2 can finish just after the next trigger. Allow only a fully
+      // received group to overlap; missing cameras still release immediately.
+      if (overlap_lanes && current_->overlap_lanes == current_->expected &&
+          now_ms - current_->started < 1000)
+        finishing_ = std::move(current_);
+      else
+        retireIncomplete(*current_);
+    } else if (ready_ || presenting_) warn(0, last_ ? last_->group_id : key.group_id);
     last_ = key;
-    current_ = Group{++token_, key, uint8_t(expected & 15), 0, now_ms, false, {}};
+    current_ = Group{++token_, key, uint8_t(expected & 15), 0, overlap_lanes, now_ms, false, {}};
     return {current_->token, requestPost()};
   }
   bool publish(uint64_t token, uint64_t generation, unsigned camera, Frame frame) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (generation != generation_ || camera >= 4 || !current_ ||
-        current_->token != token || current_->closed ||
-        !(current_->expected & (1u << camera)) || (current_->decoded & (1u << camera)))
+    if (generation != generation_ || camera >= 4) return false;
+    const bool prior = finishing_ && finishing_->token == token;
+    auto& group = prior ? finishing_ : current_;
+    if (!group || group->token != token || group->closed ||
+        !(group->expected & (1u << camera)) || (group->decoded & (1u << camera)))
       return false;
-    current_->frames[camera] = std::move(frame);
-    current_->decoded |= uint8_t(1u << camera);
-    if (current_->decoded == current_->expected) {
-      ready_ = std::move(current_->frames);
-      current_->closed = true;
+    group->frames[camera] = std::move(frame);
+    group->decoded |= uint8_t(1u << camera);
+    if (group->decoded == group->expected) {
+      // A newer complete group supersedes all older work. A late worker
+      // must never bring the display back to a previous trigger.
+      ready_ = std::move(group->frames);
+      group->closed = true;
+      finishing_.reset();
     }
     return requestPost();
   }
@@ -76,8 +92,9 @@ class GroupedPreviewMailbox {
     if (generation != generation_) return false;
     // Missing next-frame notification must never leave healthy images waiting
     // forever. A normal next arrival releases the preceding group earlier.
+    if (finishing_ && now_ms - finishing_->started >= 1000) retireFinishing();
     if (current_ && !current_->closed && now_ms - current_->started >= 1000)
-      retireIncomplete();
+      retireIncomplete(*current_);
     return requestPost();
   }
   Delivery take(uint64_t generation) {
@@ -101,7 +118,7 @@ class GroupedPreviewMailbox {
   struct Group {
     uint64_t token;
     PreviewGroupKey key;
-    uint8_t expected, decoded;
+    uint8_t expected, decoded, overlap_lanes;
     int64_t started;
     bool closed;
     Batch frames;
@@ -109,10 +126,14 @@ class GroupedPreviewMailbox {
   void warn(uint8_t mask, uint32_t source) {
     ++warnings_; unfinished_ = mask; warning_source_ = source; warning_dirty_ = true;
   }
-  void retireIncomplete() {
-    warn(uint8_t(current_->expected & ~current_->decoded), current_->key.group_id);
-    if (current_->decoded) ready_ = std::move(current_->frames);
-    current_->closed = true;
+  void retireIncomplete(Group& group) {
+    warn(uint8_t(group.expected & ~group.decoded), group.key.group_id);
+    if (group.decoded) ready_ = std::move(group.frames);
+    group.closed = true;
+  }
+  void retireFinishing() {
+    retireIncomplete(*finishing_);
+    finishing_.reset();
   }
   bool requestPost() {
     if (posted_ || (!ready_ && !warning_dirty_)) return false;
@@ -121,7 +142,7 @@ class GroupedPreviewMailbox {
   std::mutex mutex_;
   uint64_t generation_ = 0, token_ = 0, warnings_ = 0;
   std::optional<PreviewGroupKey> last_;
-  std::optional<Group> current_;
+  std::optional<Group> current_, finishing_;
   std::optional<Batch> ready_;
   uint8_t unfinished_ = 0;
   uint32_t warning_source_ = 0;

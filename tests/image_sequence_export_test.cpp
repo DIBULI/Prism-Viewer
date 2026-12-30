@@ -1,4 +1,5 @@
 #include "dataset/image_sequence_exporter.hpp"
+#include "dataset/raw8_dataset.hpp"
 #include "dataset/common_exporter.hpp"
 #include "common/ui_text.hpp"
 #include "raw_dataset_fixture.hpp"
@@ -54,11 +55,12 @@ int main(int argc,char** argv){
       QTemporaryDir temp;check(temp.isValid(),"UI temp");
       auto r=prism_viewer::common::toFilesystemPath(temp.path());mixed(r/"mixed");
       raw_fixture::create(r/"raw415",true,true,4);
+      raw_fixture::create(r/"b8g2",true,true,4,false,1,1,{true});
       fs::create_directory(r/"partial413");
       auto j=jpeg();raw_fixture::save(r/"partial413/frames.bin",j.toStdString());
       raw_fixture::save(r/"partial413/dataset.info","format=prism-dataset-v6\ndevice_model=413GSV0\ncomplete=1\n");
       raw_fixture::save(r/"partial413/cam0.tum","0.000000 frames.bin 0 "+std::to_string(j.size())+" 1000\n");
-      for(const auto* name:{"mixed","raw415","partial413"}) {
+      for(const auto* name:{"mixed","raw415","b8g2","partial413"}) {
         QProcess process;process.start(QString::fromLocal8Bit(argv[2]),{"--image-export-self-test",prism_viewer::common::fromFilesystemPath(r/name),temp.path()});
         check(process.waitForFinished(60000),"UI export timeout");
         std::cout<<name<<": "<<process.readAllStandardOutput().toStdString()<<process.readAllStandardError().toStdString();
@@ -108,6 +110,15 @@ int main(int argc,char** argv){
     for(int y=0;y<rawPng.height();++y)for(int x=0;x<rawPng.width();++x)check(qGray(rawPng.pixel(x,y))==0x83,"415 pixel changed");
     auto common415=exportCommonDataset(raw,root/"415-common");check(common415.success,common415.error);
     check(common415.images==b.images&&readFile(root/"415-common/cameras/camera0/00000000_2000000.png")==readFile(root/"415-images/camera0/00000000_2000000.png"),"common 415 PNG/count changed");
+    auto current=root/"415-b8g2";
+    auto manifest=raw_fixture::create(current,true,true,4,false,1,1,{true});
+    const auto extracted=exportImageSequence(current,root/"415-b8g2-images");
+    check(extracted.success&&extracted.images==b.images,"B8G2 image export");
+    QImage currentPng(prism_viewer::common::fromFilesystemPath(root/"415-b8g2-images/camera0/00000000_2000000.png"));
+    check(currentPng==rawPng,"B8G2 PNG pixels changed");
+    manifest.replace(manifest.find("b8g2"),4,"rice");raw_fixture::save(current/"dataset.info",manifest);
+    check(!exportImageSequence(current,root/"bad-codec").success&&
+          !validateRaw8Dataset(current,{},{}).valid,"B8G2 bytes in a Rice manifest accepted");
     mixed(root/"21312");auto c=exportImageSequence(root/"21312",root/"21312-images");check(c.success,c.error);
     check(readFile(root/"21312-images/camera0/00000000_1234567.jpg")==readFile(root/"21312/camera0.mjpg-stream"),"21312 JPEG changed");
     QImage png(prism_viewer::common::fromFilesystemPath(root/"21312-images/camera1/00000000_1234567.png"));

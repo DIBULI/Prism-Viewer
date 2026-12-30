@@ -23,6 +23,24 @@ int main(int argc,char** argv){
       std::cout<<process.readAllStandardOutput().toStdString()<<process.readAllStandardError().toStdString();
       check(process.exitStatus()==QProcess::NormalExit&&process.exitCode()==0,"profile GNSS UI failed");return 0;
     }
+    if(argc==3 && std::string(argv[1])=="--capture-ui") {
+      for(bool b8g2:{false,true}) {
+        QTemporaryDir fixture;check(fixture.isValid(),"capture fixture directory");
+        // One PRG8 trigger exercises playback with no later events.
+        raw_fixture::create(prism_viewer::common::toFilesystemPath(fixture.path()),false,false,4,false,1,1,
+                            {b8g2,b8g2?2u:1u});
+        for(const auto& flag:{"--raw8-live-metadata-self-test","--raw8-recording-self-test","--dataset-playback-self-test"}) {
+          QProcess process;
+          QStringList args{QString::fromLatin1(flag),fixture.path()};
+          if(args.front()=="--raw8-recording-self-test")args<<"2";
+          process.start(QString::fromLocal8Bit(argv[2]),args);
+          check(process.waitForFinished(60000),"415 UI timed out");
+          std::cout<<process.readAllStandardOutput().toStdString()<<process.readAllStandardError().toStdString();
+          check(process.exitStatus()==QProcess::NormalExit&&process.exitCode()==0,flag);
+        }
+      }
+      return 0;
+    }
     if(argc==3 && std::string(argv[1])=="--ui") {
       QTemporaryDir fixture; check(fixture.isValid(),"UI fixture temp directory");
       const auto root=prism_viewer::common::toFilesystemPath(fixture.path());

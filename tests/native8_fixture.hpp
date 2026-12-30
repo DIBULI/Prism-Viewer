@@ -19,6 +19,26 @@ inline std::vector<uint8_t> constant(unsigned camera,uint32_t id,uint64_t stamp)
   auto b=header(camera,id,stamp,crc);b.reserve(80+3*61440);
   for(unsigned i=0;i<61440;++i)b.insert(b.end(),{0,0x83,0x83});seal(b);return b;
 }
+// Compressed B8G2 reference vector for the same 0x83 image as constant().
+// Border predictor = 0; all interior predictions = 0x83. Both symbols have
+// frequency 32513. Both lanes see identical context sequences.
+inline std::vector<uint8_t> b8g2Constant(unsigned camera,uint32_t id,uint64_t stamp) {
+  auto b=constant(camera,id,stamp);b.resize(80);
+  std::memcpy(b.data(),"B8G2",4);
+  put(b,60,2048);put(b,64,prism::capture::kRaw8Bytes/2048);
+  b.insert(b.end(),{5,0,0,0});
+  for(unsigned ctx=0;ctx<256;++ctx)
+    b.insert(b.end(),{1,0,uint8_t(ctx==255?0x83:0),1,127});
+  // Six full border rows span 15 tiles, then the edge pattern repeats
+  // every two rows (five tiles). No renormalization words are needed.
+  constexpr uint32_t states[]={0x34872c9,0x34871c3,0x348ca78,0x34871c3,0x34f0e27};
+  for(unsigned i=0;i<prism::capture::kRaw8Bytes/2048;++i) {
+    const auto at=b.size();b.resize(at+10);b[at]=8;
+    const auto state=i<15?0x61df575u:states[i%5];
+    put(b,at+2,state);put(b,at+6,state);
+  }
+  seal(b);return b;
+}
 inline std::vector<uint8_t> verbatim(const std::vector<uint8_t>& pixels,unsigned camera=2){
   if(pixels.size()!=prism::capture::kRaw8Bytes)throw std::runtime_error("fixture size");
   auto b=header(camera,19,2345678,prism::capture::rawCrc32(pixels.data(),pixels.size()));b.reserve(80+61440*257);

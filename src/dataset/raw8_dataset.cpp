@@ -1,3 +1,4 @@
+#include "common/raw8_codec.hpp"
 #include "dataset/raw8_dataset.hpp"
 #include "dataset/profile_jpeg_header.hpp"
 #include "common/ui_text.hpp"
@@ -100,7 +101,7 @@ Fields manifest(const std::filesystem::path& root) {
     }
     return fields;
   }
-  require(fields["format"] == "prism-raw8-dataset-v1" && fields["codec"] == "raw8-rice-lossless",
+  require(fields["format"] == "prism-raw8-dataset-v1" && common::raw8Format(fields["codec"]) != 0,
           "Unsupported RAW8 dataset format");
   require(number(fields, "width") == 5120 && number(fields, "height") == 3072 &&
           number(fields, "source_bits") == 8 && number(fields, "camera_count") == 4,
@@ -138,6 +139,7 @@ static Raw8Dataset loadRaw8DatasetImpl(const std::filesystem::path& root,
   const auto fields = manifest(root);
   Raw8Dataset result;
   result.mixed=fields.at("format")=="prism-mixed-dataset-v1";
+  result.raw_format=result.mixed?prism::capture::kRaw8Rice:common::raw8Format(fields.at("codec"));
   unsigned dataset_timing=0;
   const auto complete = number(fields, "complete");
   require(complete == (unpublished ? 0u : 1u), "RAW8 recording completion state mismatch");
@@ -248,7 +250,7 @@ static Raw8Dataset loadRaw8DatasetImpl(const std::filesystem::path& root,
       require(data.gcount()==sizeof(h),"Truncated RAW8 header");
       entry.trigger_sequence=row.contains("trigger_sequence")?uint32_t(jsonNumber(row,"trigger_sequence")):0;
       if(raw) {
-      const auto header=prism::capture::parseRaw8Header(h,sizeof(h),entry.byte_size,prism::capture::kRaw8Rice);
+      const auto header=prism::capture::parseRaw8Header(h,sizeof(h),entry.byte_size,result.raw_format);
       require(header.camera==c && header.timing_mode==entry.timing_mode &&
               header.raw_crc==entry.raw_crc32 && header.frame_id==entry.frame_id &&
               header.timestamp_us==entry.timestamp_us && header.encoded_crc==entry.encoded_crc32,

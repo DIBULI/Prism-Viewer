@@ -35,6 +35,7 @@
 #include "ui/time_source_text.hpp"
 #include "ui/image_view_label.hpp"
 #include "ui/independent_preview_mailbox.hpp"
+#include "common/raw8_codec.hpp"
 #include "ui/raw_preview_group.hpp"
 #include "ui/camera_lane_progress.hpp"
 #include "ui/imu_sample_rate.hpp"
@@ -333,6 +334,11 @@ struct CameraPreviewJob {
   uint64_t generation = 0;
   QSize maximum_preview_size{kCameraPreviewWidth, kCameraPreviewHeight};
   std::array<std::vector<uint8_t>, 4> jpeg;
+
+  bool isB8G2() const {
+    return independent_image &&
+           std::find(formats.begin(), formats.end(), prism::capture::kRaw8B8G2) != formats.end();
+  }
 };
 
 struct DecodedCameraPreviewJob {
@@ -4059,8 +4065,10 @@ class MainWindow : public QMainWindow {
             [this]() { pollIdleRtkTelemetry(); });
     rtk_telemetry_timer_->start();
 
-    for (auto& worker : camera_preview_workers_) {
-      worker = std::thread([this]() { cameraPreviewWorkerMain(); });
+    // Four 5120x3072 B8G2 images share a 500 ms preview deadline. Keep
+    // the two existing workers for other formats and wake two more for B8G2.
+    for (size_t i = 0; i < camera_preview_workers_.size(); ++i) {
+      camera_preview_workers_[i] = std::thread([this, i]() { cameraPreviewWorkerMain(i >= 2); });
     }
     updateVisualizationActivity();
     const auto arguments = QCoreApplication::arguments();
@@ -4726,17 +4734,17 @@ class MainWindow : public QMainWindow {
     return ok;
   }
 
-  bool runMixedRecordingSelfTest(const QString& directory,unsigned fps) {
+  bool runProfileRecordingSelfTest(const QString& directory,unsigned fps,bool mixed) {
     using namespace prism_viewer::dataset;
     const auto input=loadRaw8Dataset(toFilesystemPath(directory));
-    if(!input.mixed)return false;
+    if(input.mixed!=mixed)return false;
     QTemporaryDir output;
     if(!output.isValid())return false;
     prism::DeviceInfo info;
-    info.device_model=prism::DeviceModel::Prism21312V0;
-    info.product_serial="mixed-recorder-ui-serial";
+    info.device_model=mixed?prism::DeviceModel::Prism21312V0:prism::DeviceModel::Prism415RSV0;
+    info.product_serial="profile-recorder-ui-serial";
     capture_model_.store(info.device_model);
-    // Exercise the recording button's actual session constructor at all mixed
+    // Exercise the recording button's actual session constructor at supported
     // capture rates. Viewer must not inherit the on-device TF rate limit.
     info.camera_fps=fps;
     startProfileRecordingSession(output.path(),info);
@@ -4751,8 +4759,8 @@ class MainWindow : public QMainWindow {
       if(!f.open(QIODevice::ReadOnly)||!f.seek(e.byte_offset))return false;
       const auto bytes=f.read(e.byte_size);if(bytes.size()!=e.byte_size)return false;
       prism::capture::ProfileImage image;
-      image.camera=e.camera;image.format=e.raw8?prism::capture::kRaw8Rice:2;
-      image.width=e.raw8?4096:1280;image.height=e.raw8?3072:1024;
+      image.camera=e.camera;image.format=e.raw8?input.raw_format:2;
+      image.width=e.raw8?(mixed?4096:5120):1280;image.height=e.raw8?3072:1024;
       image.frame_id=transfer++;image.timestamp_us=e.timestamp_us;
       image.encoded.assign(bytes.begin(),bytes.end());raw->append(image);
       const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(5);
@@ -4778,10 +4786,10 @@ class MainWindow : public QMainWindow {
     const auto status=raw->status();
     if(!status.complete||!status.error.empty()||!raw_aux_finalized_||!raw_aux_error_.empty()||
         status.frames!=counts||status.imu_samples!=std::array<uint64_t,2>{4,4}){
-      std::cerr<<"mixed recorder failed: "<<status.error<<" / "<<raw_aux_error_<<'\n';return false;
+      std::cerr<<"profile recorder failed: "<<status.error<<" / "<<raw_aux_error_<<'\n';return false;
     }
     const auto got=loadRaw8Dataset(status.root);
-    if(!got.mixed||!validateRaw8Dataset(status.root,{},{}).valid)return false;
+    if(got.mixed!=mixed||got.raw_format!=input.raw_format||!validateRaw8Dataset(status.root,{},{}).valid)return false;
     for(unsigned c=0;c<4;++c){
       if(got.cameras[c].size()!=input.cameras[c].size())return false;
       for(size_t n=0;n<got.cameras[c].size();++n){
@@ -4789,14 +4797,14 @@ class MainWindow : public QMainWindow {
         if(a.frame_id!=b.frame_id||a.timestamp_us!=b.timestamp_us||a.trigger_sequence!=b.trigger_sequence||
             a.exposure_us!=b.exposure_us||a.gain_x1024!=b.gain_x1024)return false;
       }
-      const auto name=QStringLiteral("camera%1%2").arg(c).arg(c==1||c==2?QStringLiteral(".pr8-stream"):QStringLiteral(".mjpg-stream"));
+      const auto name=QStringLiteral("camera%1%2").arg(c).arg(!mixed||c==1||c==2?QStringLiteral(".pr8-stream"):QStringLiteral(".mjpg-stream"));
       QFile a(QDir(directory).filePath(name)),b(QDir(fromFilesystemPath(status.root)).filePath(name));
       if(!a.open(QIODevice::ReadOnly)||!b.open(QIODevice::ReadOnly)||a.readAll()!=b.readAll())return false;
     }
     for(const auto* name:{"dataset.info","streams.info"}){
       QFile f(fromFilesystemPath(status.root/name));if(!f.open(QIODevice::ReadOnly))return false;
       const auto text=f.readAll();
-      if(!text.contains("device_model=21312V0\n")||!text.contains("device_serial=mixed-recorder-ui-serial\n")||!text.contains("complete=1\n"))return false;
+      if(!text.contains(mixed?"device_model=21312V0\n":"device_model=415RSV0\n")||!text.contains("device_serial=profile-recorder-ui-serial\n")||!text.contains("complete=1\n"))return false;
     }
     QFile rtcm_file(fromFilesystemPath(status.root/"rover_rtcm.bin"));
     if(!rtcm_file.open(QIODevice::ReadOnly)||rtcm_file.readAll()!=QByteArray(reinterpret_cast<const char*>(rtcm.data()),int(rtcm.size())))return false;
@@ -4806,45 +4814,61 @@ class MainWindow : public QMainWindow {
     if(dataset_metadata_only_||dataset_playback_data_.onboard_imus[0].size()!=4||
         dataset_playback_data_.onboard_imus[1].size()!=4||!hasDatasetImuPlayback()||
         hasDatasetLidarPlayback()||!dataset_playback_button_->isEnabled())return false;
-    std::cout<<"PASS production mixed recording: "<<fps<<" FPS JPEG + 2 FPS RAW8; source stride, transfer wrap, metadata, serial, two IMUs, GNSS/RTCM, replay and pixel validation\n";
+    std::cout<<"PASS profile recording model="<<prism::deviceModelName(info.device_model)
+             <<" fps="<<fps<<" raw_format="<<unsigned(got.raw_format)<<" frames="<<entries.size()
+             <<" byte-identical streams, metadata, serial, IMUs, GNSS/RTCM and replay\n";
     return true;
   }
 
-  bool runMixedLiveMetadataSelfTest(const QString& directory) {
+  bool runProfileLiveMetadataSelfTest(const QString& directory,bool mixed) {
     resetUi();
     tabs_->setCurrentWidget(camera_page_);
     camera_tools_->setCurrentWidget(meta_text_->parentWidget());
     updateVisualizationActivity();
     const auto data=prism_viewer::dataset::loadRaw8Dataset(toFilesystemPath(directory));
-    if (!data.mixed) return false;
-    for (unsigned c=0;c<4;++c) {
-      if (data.cameras[c].empty()) return false;
-      const auto& e=data.cameras[c].front();
-      QFile file(e.absolute_path);
-      if (!file.open(QIODevice::ReadOnly) || !file.seek(e.byte_offset)) return false;
-      const auto bytes=file.read(e.byte_size);
-      if (bytes.size()!=e.byte_size) return false;
-      CameraPreviewJob job;
-      job.independent_image=true;
-      job.raw_group_mask=0x06;
-      job.formats[c]=e.raw8 ? prism::capture::kRaw8Rice : 2;
-      job.jpeg[c].assign(bytes.begin(),bytes.end());
-      job.group_key=prism_viewer::ui::rawPreviewGroupHint(job.jpeg[c],c,job.formats[c]);
-      job.stats[c]=QStringLiteral("test");
-      job.generation=camera_preview_generation_.load();
-      job.received_frame_sets=c+1;
-      camera_lane_progress_.receive(uint8_t(1u<<c),c+1,cameraMonotonicMs());
-      enqueueCameraPreview(std::move(job));
+    if (data.mixed!=mixed) return false;
+    // 415 fixtures contain complete four-camera trigger groups. Feed the
+    // normal preview workers at the 2 FPS capture cadence, including grouping.
+    size_t groups=mixed?1:data.cameras[0].size();
+    for(const auto& lane:data.cameras)groups=std::min(groups,lane.size());
+    if(!groups)return false;
+    const auto start=std::chrono::steady_clock::now();
+    for(size_t n=0;n<groups;++n) {
+      while(std::chrono::steady_clock::now()<start+std::chrono::milliseconds(500*n)) {
+        QApplication::processEvents();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      }
+      for(unsigned c=0;c<4;++c) {
+        const auto& e=data.cameras[c][n];
+        QFile file(e.absolute_path);
+        if(!file.open(QIODevice::ReadOnly)||!file.seek(e.byte_offset))return false;
+        const auto bytes=file.read(e.byte_size);
+        if(bytes.size()!=e.byte_size)return false;
+        CameraPreviewJob job;
+        job.independent_image=true;
+        if(mixed)job.raw_group_mask=0x06;
+        job.formats[c]=e.raw8?data.raw_format:2;
+        job.jpeg[c].assign(bytes.begin(),bytes.end());
+        job.group_key=prism_viewer::ui::rawPreviewGroupHint(job.jpeg[c],c,job.formats[c]);
+        job.stats[c]=QStringLiteral("test");
+        job.generation=camera_preview_generation_.load();
+        job.received_frame_sets=4*n+c+1;
+        job.frame_id=e.frame_id;
+        job.maximum_preview_size=QSize(camera_preview_width_.load(),camera_preview_height_.load());
+        camera_lane_progress_.receive(uint8_t(1u<<c),job.received_frame_sets,cameraMonotonicMs());
+        enqueueCameraPreview(std::move(job));
+      }
     }
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(6);
     do {
       QApplication::processEvents();
-      if (std::all_of(profile_meta_rows_.begin(),profile_meta_rows_.end(),
-                      [](const QString& row){return !row.isEmpty();}) && !profile_meta_timer_->isActive()) break;
+      if (std::all_of(profile_preview_latest_sequence_.begin(),profile_preview_latest_sequence_.end(),
+                      [groups](uint64_t seq){return seq>4*(groups-1);}) && !profile_meta_timer_->isActive()) break;
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
     } while (std::chrono::steady_clock::now()<deadline);
     for (unsigned c=0;c<4;++c) {
-      const auto& e=data.cameras[c].front();
+      const auto& e=data.cameras[c][groups-1];
+      std::cout<<"preview cam="<<c<<" rendered="<<profile_preview_rendered_[c]<<"/"<<groups<<'\n';
       const QString expected=profileFrameText(prism_viewer::ProfileFrameMetadata{
           e.timing_mode,e.timestamp_us,e.frame_id,e.exposure_us,e.gain_x1024,e.trigger_sequence});
       if (latest_camera_images_[c].isNull() || !frame_labels_[c]->text().contains(expected) ||
@@ -8859,7 +8883,9 @@ class MainWindow : public QMainWindow {
           activeDatasetTimeline().size()) {
         resetDatasetPlaybackPosition();
       }
-      dataset_playback_active_ = true;
+      // A seek consumes all events at the first timestamp. A single
+      // trigger with no later samples is already at the end after reset.
+      dataset_playback_active_ = dataset_playback_cursor_ < activeDatasetTimeline().size();
       restartDatasetPlaybackClock();
     } else {
       dataset_playback_active_ = false;
@@ -9886,13 +9912,15 @@ class MainWindow : public QMainWindow {
 
   void enqueueCameraPreview(CameraPreviewJob job) {
     if (!camera_preview_enabled_.load(std::memory_order_acquire)) return;
+    const bool b8g2 = job.isB8G2();
     uint8_t expected = 0;
     for (unsigned c=0;c<4;++c) if (!job.jpeg[c].empty()) expected |= uint8_t(1u<<c);
     if (!job.independent_image)
       job.group_key = prism_viewer::ui::PreviewGroupKey{job.frame_id,0,false};
     if (job.group_key) {
       const auto arrival = grouped_preview_mailbox_.arrive(*job.group_key,
-          job.generation, job.independent_image ? job.raw_group_mask : expected, cameraMonotonicMs());
+          job.generation, job.independent_image ? job.raw_group_mask : expected,
+          cameraMonotonicMs(), b8g2 ? expected : 0);
       if (arrival.post) postGroupedPreview(job.generation);
       job.group_token = arrival.token;
       if (!job.group_token) return; // Already retired preview; ACK/recording unchanged.
@@ -9923,6 +9951,7 @@ class MainWindow : public QMainWindow {
       camera_preview_jobs_.push_back(std::move(job));
     }
     camera_preview_wakeup_.notify_one();
+    if (b8g2) b8g2_preview_wakeup_.notify_one();
   }
 
   void publishDecodedCameraPreview(DecodedCameraPreviewJob decoded) {
@@ -10104,13 +10133,15 @@ class MainWindow : public QMainWindow {
         if (refresh_shared_views) refreshLiveCameraZoom();
   }
 
-  void cameraPreviewWorkerMain() {
+  void cameraPreviewWorkerMain(bool b8g2_only) {
+    auto& wakeup = b8g2_only ? b8g2_preview_wakeup_ : camera_preview_wakeup_;
     for (;;) {
       CameraPreviewJob job;
       {
         std::unique_lock<std::mutex> lock(camera_preview_mutex_);
-        camera_preview_wakeup_.wait(lock, [this]() {
-          return camera_preview_stop_ || !camera_preview_jobs_.empty();
+        wakeup.wait(lock, [this, b8g2_only]() {
+          return camera_preview_stop_ || (!camera_preview_jobs_.empty() &&
+              (!b8g2_only || camera_preview_jobs_.front().isB8G2()));
         });
         if (camera_preview_stop_) return;
         job = std::move(camera_preview_jobs_.front());
@@ -10142,7 +10173,7 @@ class MainWindow : public QMainWindow {
         const QSize maximum_size = full_resolution ? QSize() : job.maximum_preview_size;
         const auto decode_start=std::chrono::steady_clock::now();
         try {
-        if(job.formats[camera]==prism::capture::kRaw8Rice) {
+        if(prism_viewer::common::isRaw8Format(job.formats[camera])) {
           prism_viewer::ProfileFrameMetadata metadata;
           decoded.images[camera]=prism_viewer::ui::decodeRawPreview(job.jpeg[camera],
               maximum_size,camera,job.formats[camera],&metadata);
@@ -10181,6 +10212,7 @@ class MainWindow : public QMainWindow {
       camera_preview_completed_.clear();
     }
     camera_preview_wakeup_.notify_all();
+    b8g2_preview_wakeup_.notify_all();
     for (auto& worker : camera_preview_workers_) {
       if (worker.joinable()) worker.join();
     }
@@ -11229,10 +11261,11 @@ class MainWindow : public QMainWindow {
                 if(count==1)profile_first[camera]=last_completed_camera_frame_set_at;
                 double elapsed=std::chrono::duration<double>(last_completed_camera_frame_set_at-profile_first[camera]).count();
                 double fps=elapsed>0?double(count-1)/elapsed:0;
-                if(count>=4&&image->format==prism::capture::kRaw8Rice)profile_measured_millifps_[camera].store(unsigned(fps*1000));
+                const bool is_raw8=prism_viewer::common::isRaw8Format(image->format);
+                if(count>=4&&is_raw8)profile_measured_millifps_[camera].store(unsigned(fps*1000));
                 if(auto raw=rawRecording())raw->append(*image);
                 const QString detail=QStringLiteral("%1 · %2×%3 · frame %4 · %5 FPS · %6 MiB")
-                    .arg(image->format==prism::capture::kRaw8Rice?QStringLiteral("002 RAW8 GPU lossless / mono preview"):
+                    .arg(is_raw8?QStringLiteral("002 RAW8 GPU lossless / mono preview"):
                          QStringLiteral("001 ISP JPEG"))
                     .arg(image->width).arg(image->height).arg(count).arg(fps,0,'f',2)
                     .arg(double(image->encoded.size())/1048576.0,0,'f',2);
@@ -11244,7 +11277,7 @@ class MainWindow : public QMainWindow {
                     job.received_frame_sets, cameraMonotonicMs());
                 job.generation=camera_preview_generation_.load(std::memory_order_acquire);
                 traceProfilePreview("rx",job.generation,camera,job.frame_id,job.received_frame_sets,0,
-                    image->format==prism::capture::kRaw8Rice&&image->encoded.size()>=prism::capture::kRaw8HeaderBytes?
+                    is_raw8&&image->encoded.size()>=prism::capture::kRaw8HeaderBytes?
                     prism::capture::rawLe32(image->encoded.data()+24):0);
                 job.formats[camera]=image->format;job.jpeg[camera]=std::move(image->encoded);
                 job.group_key=prism_viewer::ui::rawPreviewGroupHint(job.jpeg[camera],camera,image->format);
@@ -11614,7 +11647,7 @@ class MainWindow : public QMainWindow {
   std::atomic<uint64_t> cors_usb_command_time_us_{0};
   std::chrono::steady_clock::time_point next_idle_gnss_timing_query_{};
   std::atomic<bool> gnss_reception_query_supported_{true};
-  std::array<std::thread, 2> camera_preview_workers_;
+  std::array<std::thread, 4> camera_preview_workers_;
   std::atomic<bool> stop_requested_{false};
   std::atomic<bool> worker_running_{false};
   std::atomic<bool> upgrade_running_{false};
@@ -11646,6 +11679,7 @@ class MainWindow : public QMainWindow {
       pending_camera_exposure_request_;
   prism_viewer::NativeCameraControl native_camera_control_;
   std::condition_variable camera_preview_wakeup_;
+  std::condition_variable b8g2_preview_wakeup_;
   std::deque<CameraPreviewJob> camera_preview_jobs_;
   std::map<uint64_t, DecodedCameraPreviewJob> camera_preview_completed_;
   std::array<ImuUiSnapshot, 2> pending_imu_ui_{};
@@ -12775,11 +12809,13 @@ int runViewerApplication(int argc, char** argv) {
   const int grouped_preview_test=command_line.indexOf(QStringLiteral("--grouped-preview-self-test"));
   const int mixed_live_test=command_line.indexOf(QStringLiteral("--mixed-live-metadata-self-test"));
   const int mixed_recording_test=command_line.indexOf(QStringLiteral("--mixed-recording-self-test"));
-  if(mixed_recording_test>=0&&mixed_recording_test+2<command_line.size())
-    return window.runMixedRecordingSelfTest(command_line[mixed_recording_test+1],command_line[mixed_recording_test+2].toUInt())?0:21;
-  if(mixed_live_test>=0 && mixed_live_test+1<command_line.size()) {
+  const int profile_record_test=mixed_recording_test>=0?mixed_recording_test:command_line.indexOf(QStringLiteral("--raw8-recording-self-test"));
+  const int profile_live_test=mixed_live_test>=0?mixed_live_test:command_line.indexOf(QStringLiteral("--raw8-live-metadata-self-test"));
+  if(profile_record_test>=0&&profile_record_test+2<command_line.size())
+    return window.runProfileRecordingSelfTest(command_line[profile_record_test+1],command_line[profile_record_test+2].toUInt(),mixed_recording_test>=0)?0:21;
+  if(profile_live_test>=0 && profile_live_test+1<command_line.size()) {
     window.show(); app.processEvents();
-    return window.runMixedLiveMetadataSelfTest(command_line[mixed_live_test+1]) ? 0 : 21;
+    return window.runProfileLiveMetadataSelfTest(command_line[profile_live_test+1],mixed_live_test>=0) ? 0 : 21;
   }
   if(grouped_preview_test>=0) {
     window.show();app.processEvents();

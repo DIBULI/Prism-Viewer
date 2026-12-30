@@ -1,4 +1,5 @@
 #include "dataset/image_sequence_exporter.hpp"
+#include "common/raw8_codec.hpp"
 #include "dataset/raw8_dataset.hpp"
 #include "dataset/profile_jpeg_header.hpp"
 #include "common/ui_text.hpp"
@@ -81,12 +82,14 @@ ImageSequenceIndex inspectImageSequence(const std::filesystem::path& root,const 
   auto& meta=result.metadata;meta["device_model"]=identity.model;
   const auto format=meta["format"];
   const bool mixed=format=="prism-mixed-dataset-v1";
+  const auto raw_format=mixed ? prism::capture::kRaw8Rice :
+      (meta.count("codec") ? common::raw8Format(meta.at("codec")) : uint8_t(0));
   result.profile=mixed||format=="prism-raw8-dataset-v1";
   if(meta.count("complete"))need(meta["complete"]=="1","Recording is not complete; finish saving before exporting");
   if(result.profile) {
     need(meta["complete"]=="1"&&meta["camera_count"]=="4","Invalid completed camera manifest");
     need(mixed?(identity.model=="21312V0"&&meta["codec"]=="per-camera-jpeg-and-raw8-rice"):
-        (identity.model=="415RSV0"&&meta["codec"]=="raw8-rice-lossless"),"Unsupported camera container");
+        (identity.model=="415RSV0"&&raw_format!=0),"Unsupported camera container");
   } else need(format.empty()||format=="prism-dataset-v3"||format=="prism-dataset-v4"||format=="prism-dataset-v5"||format=="prism-dataset-v6","Unsupported dataset format");
   size_t total=0;
   for(unsigned c=0;c<4;++c) {
@@ -115,7 +118,7 @@ ImageSequenceIndex inspectImageSequence(const std::filesystem::path& root,const 
         need(offset<=fs::file_size(stream)&&e.byte_size<=fs::file_size(stream)-offset,"Truncated image container");
         auto h=read(stream,offset,80,root);
         if(raw) {
-          auto header=prism::capture::parseRaw8Header(reinterpret_cast<const uint8_t*>(h.constData()),h.size(),e.byte_size,prism::capture::kRaw8Rice);
+          auto header=prism::capture::parseRaw8Header(reinterpret_cast<const uint8_t*>(h.constData()),h.size(),e.byte_size,raw_format);
           need(header.camera==c&&header.frame_id==e.frame_id&&header.timestamp_us==e.timestamp_us&&header.timing_mode==e.timing_mode&&header.trigger_sequence==e.trigger_sequence&&header.raw_crc==e.raw_crc32&&header.encoded_crc==e.encoded_crc32,"RAW8 header/index mismatch");
           need(header.width==(mixed?4096u:5120u)&&header.height==3072,"Unexpected RAW8 geometry");
           e.exposure_us=header.exposure_us;e.gain_x1024=header.gain_x1024;

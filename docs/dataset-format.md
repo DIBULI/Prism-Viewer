@@ -45,7 +45,11 @@ Open a completed recording directory using **Datasets → Open**. It contains
 `dataset.info` and `camera0` through `camera3`, each with a `.jsonl` index and a
 `.pr8-stream` lossless RAW8 container. Both the current text manifest
 (`format=prism-raw8-dataset-v1`) and early schema-1 JSON manifest are readable.
-Incomplete recordings must finish before playback; opening never rewrites files.
+The 415RSV0 manifest uses `codec=raw8-b8g2-lossless` for B8G2 frames or
+`codec=raw8-rice-lossless` for older PRG8 frames. One codec applies to all
+four streams. A mismatch between the manifest and any frame stops playback
+or export. Opening a recording leaves its files intact. Wait for saving
+to finish before starting playback.
 
 Four images can be played, paused, sought by time step, and enlarged separately.
 The timeline is the union of camera sample timestamps: unequal frame counts and

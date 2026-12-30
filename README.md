@@ -213,14 +213,20 @@ ctest --test-dir build --output-on-failure
 
 The automatically selected Prism-415RSV0 live mode can record
 the original four-camera GPU-compressed RAW8 stream over confirmed USB3.
+Viewer accepts B8G2 and legacy PRG8 from compatible 415RSV0 firmware.
+Preview, recording, playback and PNG export use the frame encoding. Each
+recording keeps the original compressed bytes and uses one codec across all
+four cameras. Changing the codec during recording stops the session.
 Select **Record → Four-camera original RAW8** after all four cameras have a
 stable input rate. Each recording creates a timestamped subdirectory. The
 writer accepts 1 or 2 FPS per camera and preserves the source frame rate.
 The matching 415RSV0 capture entry requests 2 FPS.
-The replaceable preview queue is never used as a
-recording source. Disk queue overflow drops queued whole frames and reports
-the counts. Stop drains the queue and performs full disk readback, decode and
-CRC validation before marking the text manifest complete. A write, source
+The recorder receives the original frames before preview scheduling. B8G2
+preview uses four workers and allows one fully received trigger group to
+finish decoding while the next arrives. Older formats keep two workers.
+Disk queue overflow stops recording and preserves the frames already queued.
+Stop drains the queue and performs disk readback, decoding and the integrity
+checks defined by the frame header before marking the manifest complete. A write, source
 sequence or USB-link error is reported without stopping otherwise healthy
 preview streams. Profile recordings also preserve received IMU and selected
 LiDAR/GNSS streams when available; missing streams remain explicitly absent.

@@ -29,6 +29,23 @@ int main(int argc,char**argv){
       auto put=[&](size_t at,uint32_t n){for(unsigned k=0;k<4;k++)i.encoded[at+k]=uint8_t(n>>(8*k));};
       i.encoded[37]=uint8_t(c);put(24,id+1);put(40,uint32_t(i.timestamp_us));native8_fixture::sealHeader(i.encoded);return i;};
     Raw8RecordingOptions options;options.fps=2;
+    {
+      auto b8g2=[&](unsigned c){
+        auto i=image(c,0);i.format=prism::capture::kRaw8B8G2;
+        i.encoded=native8_fixture::b8g2Constant(c,1,i.timestamp_us);
+        native8_fixture::metadataOnly(i.encoded);return i;
+      };
+      Raw8Recorder r(parent,options);
+      for(unsigned c=0;c<4;++c)r.append(b8g2(c));
+      const auto s=wait(r);
+      check(s.complete&&validateRaw8Dataset(s.root,{},{}).valid,"four-camera B8G2 recording/replay");
+      QFile info(prism_viewer::common::fromFilesystemPath(s.root/"dataset.info"));
+      check(info.open(QIODevice::ReadOnly)&&info.readAll().contains("codec=raw8-b8g2-lossless"),"B8G2 codec tag");
+      Raw8Recorder crossed(parent,options);
+      crossed.append(b8g2(0));crossed.append(image(1,0));
+      check(wait(crossed).error.find("codec")!=std::string::npos,"codec change accepted");
+      next_transfer=1001;
+    }
     // Current envelopes persist and replay unchanged without image CRC scans.
     // Legacy envelope corruption tests below must continue to reject corruption.
     {
