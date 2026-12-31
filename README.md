@@ -237,12 +237,17 @@ and accounted recording drops are preserved. RAW8 diagnostic timestamps are
 not exposure UTC. This format currently supports playback, not ROS bag export;
 see [dataset format](docs/dataset-format.md).
 
-The RK download dialog uses the currently connected **USB** device and the
-SDK's raw-file transfer APIs, not HTTP or port 80. Stop RK capture before
-browsing/downloading. SDK downloads preserve original files; optional ROS1/ROS2
-bag conversion runs locally in Viewer. No Web address or login is needed.
-Use the matching Agent 1.4.2 with dataset transfer support. An unsupported
-extension is reported directly.
+Stop RK capture before using **Local Dataset → Download from RK**. Viewer
+uses the connected device's SDK file transfer interface. Use an Agent 1.4.2
+build with dataset transfer support. No Web address or login is needed.
+PNG conversion and optional ROS1/ROS2 bag conversion run on the computer.
+
+Choose **Original dataset + PNG images** to keep the original recording
+and save a separate `<dataset>-png` folder beside it. For a recording
+already on this computer, use **Export Data → PNG Image Sequence**.
+Each camera gets its own PNG files and `frames.csv`. On 413GSV0 the files
+preserve the decoded JPEG colors. On 415RSV0 they contain native 8-bit Bayer
+samples from B8G2 or PRG8. See the [image export guide](docs/image-sequence-export.md).
 
 **Export Data → Common Directory** converts all recorded sensors to original
 JPEG / lossless RAW8 PNG, per-sample IMU and RTK/GNSS CSV, and LiDAR PCD files.

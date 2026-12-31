@@ -3,6 +3,10 @@
 #include <map>
 
 namespace prism_viewer::dataset {
+// Original preserves JPEG bytes. RAW8 is always exported as native Bayer PNG.
+enum class ImageSequenceFormat { Original, Png };
+QString nextImageSequencePath(const QString& source, const QString& parent,
+                              ImageSequenceFormat format);
 struct ImageSequenceIndex {
   std::array<std::vector<DatasetImageEntry>,4> cameras;
   std::map<std::string,std::string> metadata;
@@ -21,5 +25,6 @@ ImageSequenceIndex inspectImageSequence(const std::filesystem::path& root,
 ImageSequenceExportResult exportImageSequence(const std::filesystem::path& root,
     const std::filesystem::path& output,
     const DatasetValidationProgressCallback& progress = {},
-    const DatasetValidationCancelCallback& cancelled = {});
+    const DatasetValidationCancelCallback& cancelled = {},
+    ImageSequenceFormat format = ImageSequenceFormat::Original);
 }

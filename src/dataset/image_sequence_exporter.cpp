@@ -5,6 +5,7 @@
 #include "common/ui_text.hpp"
 #include "prism/usb/profile_video.hpp"
 #include <QFile>
+#include <QFileInfo>
 #include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -52,9 +53,24 @@ void write(const fs::path& p,const QByteArray& data) {
   QFile f(common::fromFilesystemPath(p));need(f.open(QIODevice::WriteOnly|QIODevice::NewOnly),"Cannot create export file");
   need(f.write(data)==data.size()&&f.flush(),"Export write failed (disk full?)");
 }
+void writePng(const fs::path& path,const QImage& image) {
+  QFile file(common::fromFilesystemPath(path));
+  need(file.open(QIODevice::WriteOnly|QIODevice::NewOnly),"Cannot create PNG file");
+  need(image.save(&file,"PNG") && file.flush() && file.error()==QFileDevice::NoError,
+       "Cannot save PNG (disk full?)");
+}
 void jpegHeader(const QByteArray& bytes,DatasetImageEntry& e) {
   readProfileJpegHeader(reinterpret_cast<const uint8_t*>(bytes.constData()),size_t(bytes.size()),e);
 }
+}
+
+QString nextImageSequencePath(const QString& source,const QString& parent,ImageSequenceFormat format) {
+  const auto suffix=format==ImageSequenceFormat::Png ? QStringLiteral("-png") : QStringLiteral("-images");
+  const auto base=QDir(parent).filePath(QFileInfo(QDir::cleanPath(source)).fileName()+suffix);
+  QString path=base;
+  for(unsigned i=2;QFileInfo::exists(path)||QFileInfo(path).isSymLink();++i)
+    path=base+QStringLiteral("-%1").arg(i);
+  return path;
 }
 
 ImageSequenceIndex inspectImageSequence(const std::filesystem::path& root,const DatasetValidationCancelCallback& cancelled) {
@@ -133,8 +149,10 @@ ImageSequenceIndex inspectImageSequence(const std::filesystem::path& root,const 
 }
 
 ImageSequenceExportResult exportImageSequence(const std::filesystem::path& root,const std::filesystem::path& output,
-    const DatasetValidationProgressCallback& progress,const DatasetValidationCancelCallback& cancelled) {
+    const DatasetValidationProgressCallback& progress,const DatasetValidationCancelCallback& cancelled,
+    ImageSequenceFormat format) {
   ImageSequenceExportResult result;
+  const bool pngOnly=format==ImageSequenceFormat::Png;
   try {
     need(!output.empty()&&!fs::exists(fs::symlink_status(output)),"Choose a new export directory; existing files will not be replaced");
     need(fs::is_directory(output.parent_path()),"Export parent directory does not exist");
@@ -149,12 +167,20 @@ ImageSequenceExportResult exportImageSequence(const std::filesystem::path& root,
     watch(root/"dataset.info");
     for(unsigned c=0;c<4;++c){watch(root/("cam"+std::to_string(c)+".tum"));watch(root/("camera"+std::to_string(c)+".jsonl"));}
     auto data=inspectImageSequence(root,cancelled);
-    for(const auto& camera:data.cameras)for(const auto& entry:camera)watch(common::toFilesystemPath(entry.absolute_path));
+    bool hasRaw=false,hasJpeg=false;
+    for(const auto& camera:data.cameras)for(const auto& entry:camera) {
+      cancel(cancelled);
+      watch(common::toFilesystemPath(entry.absolute_path));
+      if(entry.raw8)hasRaw=true;else hasJpeg=true;
+    }
     QTemporaryDir stage(common::fromFilesystemPath(output.parent_path()/".prism-image-export-XXXXXX"));need(stage.isValid(),"Cannot create export staging directory");
     const auto dir=common::toFilesystemPath(stage.path());uint64_t done=0;
     QJsonObject receipt{{"format","prism-image-sequence-v1"},{"device_model",QString::fromStdString(data.metadata["device_model"])},
-      {"device_serial",QString::fromStdString(data.metadata["device_serial"])},{"raw_pixels","native 8-bit Bayer samples in grayscale PNG; no demosaic, gamma or white balance"},
+      {"device_serial",QString::fromStdString(data.metadata["device_serial"])},
       {"timestamp_policy","source values preserved per camera; no interpolation or synchronization assertion"}};
+    if(hasRaw)receipt.insert("raw_pixels","native 8-bit Bayer samples in grayscale PNG; no demosaic, gamma or white balance");
+    if(pngOnly&&hasJpeg)receipt.insert("jpeg_pixels","decoded JPEG pixels at original resolution in PNG");
+    if(pngOnly)receipt.insert("image_format","PNG");
     QJsonObject provenance;for(const auto& item:data.metadata)provenance.insert(QString::fromStdString(item.first),QString::fromStdString(item.second));receipt.insert("source_metadata",provenance);
     for(unsigned c=0;c<4;++c) {
       const auto folder=dir/("camera"+std::to_string(c));fs::create_directory(folder);
@@ -163,27 +189,33 @@ ImageSequenceExportResult exportImageSequence(const std::filesystem::path& root,
       need(index.write(head)==head.size(),"Cannot write CSV header");
       uint64_t ordinal=0;
       for(const auto& entry:data.cameras[c]) {
-        cancel(cancelled);std::ostringstream name;name<<std::setw(8)<<std::setfill('0')<<ordinal++<<'_'<<entry.timestamp_us<<(entry.raw8?".png":".jpg");
+        cancel(cancelled);std::ostringstream name;name<<std::setw(8)<<std::setfill('0')<<ordinal++<<'_'<<entry.timestamp_us<<((entry.raw8||pngOnly)?".png":".jpg");
         const auto dest=folder/name.str();int width=0,height=0;std::string bayer;
+        const char* pixelFormat=entry.raw8?"Bayer8":"JPEG";
         if(entry.raw8) {
           // Native full-resolution Bayer pixels. Never export the display thumbnail.
           localFile(common::toFilesystemPath(entry.absolute_path),root);auto image=loadRaw8DatasetImage(entry);width=image.width();height=image.height();
           auto header=read(common::toFilesystemPath(entry.absolute_path),entry.byte_offset,80,root);
           bayer=std::to_string(uint8_t(header[7])); // Preserve the source enum code.
-          need(image.save(common::fromFilesystemPath(dest),"PNG"),"Cannot save PNG (disk full?)");
+          writePng(dest,image);
         } else {
           auto bytes=read(common::toFilesystemPath(entry.absolute_path),entry.byte_offset,entry.byte_size,root);
           need(bytes.size()>=4&&uint8_t(bytes[0])==255&&uint8_t(bytes[1])==216&&uint8_t(bytes[bytes.size()-2])==255&&uint8_t(bytes[bytes.size()-1])==217,"Invalid JPEG payload");
           if(data.profile){auto checked=entry;jpegHeader(bytes,checked);need(checked.exposure_us==entry.exposure_us&&checked.gain_x1024==entry.gain_x1024,"JPEG metadata changed");}
           QImage image=QImage::fromData(bytes,"JPG");need(!image.isNull(),"Cannot decode JPEG");width=image.width();height=image.height();
           if(data.profile)need(width==1280&&height==1024,"Unexpected JPEG geometry");
-          write(dest,bytes); // Original bytes, including vendor APP metadata, no re-encoding.
+          if(pngOnly) {
+            pixelFormat=image.format()==QImage::Format_Grayscale8?"Gray8":"RGB8";
+            writePng(dest,image);
+          } else {
+            write(dest,bytes); // Original bytes, including vendor APP metadata, no re-encoding.
+          }
         }
         std::ostringstream row;row<<csv(name.str())<<','<<entry.timestamp_us<<','<<entry.exposure_us<<',';
         if(data.profile)row<<entry.gain_x1024;row<<',';
         if(data.profile)row<<entry.frame_id;row<<',';if(data.profile)row<<entry.trigger_sequence;row<<',';
         if(data.profile)row<<unsigned(entry.timing_mode);row<<',';if(data.profile)row<<entry.dropped_before;
-        row<<','<<width<<','<<height<<','<<(entry.raw8?"Bayer8":"JPEG")<<','<<bayer<<','
+        row<<','<<width<<','<<height<<','<<pixelFormat<<','<<bayer<<','
            <<csv(fs::relative(common::toFilesystemPath(entry.absolute_path),root).generic_u8string())<<','<<entry.byte_offset<<','<<entry.byte_size<<'\n';
         const auto line=QByteArray::fromStdString(row.str());need(index.write(line)==line.size(),"Cannot write image index");
         ++result.images[c];if(progress)progress(++done,"camera"+std::to_string(c));

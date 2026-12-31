@@ -60,13 +60,25 @@ int main(int argc,char** argv){
       auto j=jpeg();raw_fixture::save(r/"partial413/frames.bin",j.toStdString());
       raw_fixture::save(r/"partial413/dataset.info","format=prism-dataset-v6\ndevice_model=413GSV0\ncomplete=1\n");
       raw_fixture::save(r/"partial413/cam0.tum","0.000000 frames.bin 0 "+std::to_string(j.size())+" 1000\n");
-      for(const auto* name:{"mixed","raw415","b8g2","partial413"}) {
-        QProcess process;process.start(QString::fromLocal8Bit(argv[2]),{"--image-export-self-test",prism_viewer::common::fromFilesystemPath(r/name),temp.path()});
+      const auto exportFromUi=[&](const char* name,bool png) {
+        QStringList args{"--image-export-self-test",prism_viewer::common::fromFilesystemPath(r/name),temp.path()};
+        if(png)args<<"--png";
+        QProcess process;process.start(QString::fromLocal8Bit(argv[2]),args);
         check(process.waitForFinished(60000),"UI export timeout");
         std::cout<<name<<": "<<process.readAllStandardOutput().toStdString()<<process.readAllStandardError().toStdString();
         check(process.exitStatus()==QProcess::NormalExit&&process.exitCode()==0,"UI export failed");
-      }
+      };
+      for(const auto* name:{"mixed","raw415","b8g2","partial413"})exportFromUi(name,false);
+      for(const auto* name:{"raw415","b8g2","partial413"})exportFromUi(name,true);
       check(readFile(r/"partial413-images/camera0/00000000_0.jpg")==j,"partial413 UI JPEG mismatch");
+      check(QImage::fromData(readFile(r/"partial413-png/camera0/00000000_0.png"),"PNG").convertToFormat(QImage::Format_RGB888)
+            ==QImage::fromData(j,"JPG").convertToFormat(QImage::Format_RGB888),
+            "413 UI PNG mismatch");
+      for(const auto* name:{"raw415","b8g2"}) {
+        const auto file="camera0/00000000_2000000.png";
+        check(readFile(r/(std::string(name)+"-png")/file)==readFile(r/(std::string(name)+"-images")/file),
+              "415 PNG action changed Bayer data");
+      }
       check(fs::exists(r/"mixed-images/camera1/frames.csv"),"UI did not export camera index");return 0;
     }
     if(argc==3){
@@ -95,11 +107,32 @@ int main(int argc,char** argv){
     auto a=exportImageSequence(legacy,root/"413-images");check(a.success,a.error);check(a.images==std::array<uint64_t,4>{1,1,1,1},"413 counts");
     check(readFile(root/"413-images/camera0/00000000_0.jpg")==jpg,"JPEG bytes changed");
     check(readFile(root/"413-images/camera0/frames.csv").contains(",0,1000,,,,,,"),"unknown metadata fabricated");
+    const auto png413=exportImageSequence(legacy,root/"413-png",{},{},ImageSequenceFormat::Png);
+    check(png413.success&&png413.images==a.images,"413 PNG counts");
+    const auto decoded=QImage::fromData(jpg,"JPG").convertToFormat(QImage::Format_RGB888);
+    for(unsigned c=0;c<4;++c) {
+      const auto out=root/"413-png"/("camera"+std::to_string(c));
+      const auto image=QImage::fromData(readFile(out/"00000000_0.png"),"PNG");
+      check(!image.isNull()&&image.convertToFormat(QImage::Format_RGB888)==decoded,"JPEG to PNG changed colors");
+      check(!fs::exists(out/"00000000_0.jpg"),"unexpected JPEG in PNG sequence");
+      const auto csv=readFile(out/"frames.csv");
+      check(csv.contains("\"00000000_0.png\",0,1000,,,,,,1280,1024,RGB8,,\"frames.bin\",0,"),"PNG index lost metadata");
+    }
+    check(readFile(legacy/"frames.bin")==jpg,"source changed during PNG conversion");
+    const auto receipt=QJsonDocument::fromJson(readFile(root/"413-png/export.json")).object();
+    check(receipt["image_format"]=="PNG"&&receipt.contains("jpeg_pixels")&&!receipt.contains("raw_pixels"),"413 PNG receipt");
+    check(nextImageSequencePath(prism_viewer::common::fromFilesystemPath(legacy),tmp.path(),ImageSequenceFormat::Png)
+          ==tmp.filePath("413-png-2"),"repeat PNG export path");
     auto common413=exportCommonDataset(legacy,root/"413-common");check(common413.success,common413.error);
     check(readFile(root/"413-common/cameras/camera0/00000000_0.jpg")==jpg,"common 413 JPEG changed");
     check(!exportImageSequence(legacy,root/"413-images").success,"overwrite permitted");check(!exportImageSequence(legacy,legacy/"out").success,"source nested export permitted");
     unsigned done=0;auto cancelled=exportImageSequence(legacy,root/"cancelled",[&](uint64_t n,const std::string&){done=unsigned(n);},[&]{return done==1;});
     check(cancelled.cancelled&&!fs::exists(root/"cancelled"),"cancel published partial output");
+    done=0;
+    auto pngCancelled=exportImageSequence(legacy,root/"cancelled-png",[&](uint64_t n,const std::string&){done=unsigned(n);},
+        [&]{return done==1;},ImageSequenceFormat::Png);
+    check(pngCancelled.cancelled&&!fs::exists(root/"cancelled-png")&&readFile(legacy/"frames.bin")==jpg,
+          "cancelled PNG export changed source or published partial output");
     for(auto& e:fs::directory_iterator(root))check(e.path().filename().string().find(".prism-image-export-")!=0,"staging leaked");
     raw_fixture::save(legacy/"cam0.tum","1.000000 ../escape.jpg 0 100 1000\n");raw_fixture::save(root/"escape.jpg",jpg.toStdString());
     check(!exportImageSequence(legacy,root/"escaped").success,"path escape accepted");
@@ -134,6 +167,6 @@ int main(int argc,char** argv){
     info.replace("complete=0","complete=1");raw_fixture::save(root/"21312/dataset.info",info.toStdString());
     {std::fstream f(root/"21312/camera1.pr8-stream",std::ios::in|std::ios::out|std::ios::binary);f.seekp(81);f.put(0);}
     check(!exportImageSequence(root/"21312",root/"corrupt").success&&!fs::exists(root/"corrupt"),"corrupt RAW published");
-    std::cout<<"PASS 413/JPEG exact;415/21312 PNG all pixels;metadata;cancel;bounds;corruption;source protection\n";
+    std::cout<<"PASS 413/JPEG exact + PNG colors;415/21312 PNG all pixels;metadata;cancel;bounds;corruption;source protection\n";
   }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

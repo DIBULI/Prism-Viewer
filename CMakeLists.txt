@@ -533,7 +533,7 @@ if(BUILD_TESTING)
     src/dataset/rosbag_exporter.cpp tests/rk_dataset_dialog_test.cpp)
   target_include_directories(rk-dataset-dialog-test PRIVATE src)
   target_compile_features(rk-dataset-dialog-test PRIVATE cxx_std_17)
-  target_link_libraries(rk-dataset-dialog-test PRIVATE prism-viewer-sdk
+  target_link_libraries(rk-dataset-dialog-test PRIVATE prism-viewer-sdk prism-viewer-image-export
     ${QT_PACKAGE}::Widgets ${QT_PACKAGE}::Network ${QT_PACKAGE}::Sql)
   add_test(NAME rk-dataset-dialog COMMAND rk-dataset-dialog-test)
   set_tests_properties(rk-dataset-dialog PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

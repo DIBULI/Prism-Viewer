@@ -200,6 +200,7 @@ using prism_viewer::dataset::DatasetPlaybackLidarImuSample;
 using prism_viewer::dataset::DatasetTimestampSummary;
 using prism_viewer::dataset::DatasetValidationResult;
 using prism_viewer::dataset::DatasetValidationSeverity;
+using prism_viewer::dataset::ImageSequenceFormat;
 using prism_viewer::dataset::RosbagFormat;
 using prism_viewer::dataset::sanitizeDatasetPlaybackRate;
 using prism_viewer::dataset::validatePrismDataset;
@@ -3218,10 +3219,13 @@ class MainWindow : public QMainWindow {
     auto* data_export_menu = new QMenu(dataset_export_images_button_);
     dataset_export_common_action_ = data_export_menu->addAction(uiText("Common Directory (Images / CSV / PCD)...", "通用目录（图片／CSV／PCD）……"));
     dataset_export_common_action_->setObjectName(QStringLiteral("datasetExportCommonAction"));
-    dataset_export_images_action_ = data_export_menu->addAction(uiText("Images Only...", "仅图片序列……"));
+    dataset_export_images_action_ = data_export_menu->addAction(uiText("Images Only (JPEG / RAW8 PNG)...", "仅图片序列（原始 JPEG／RAW8 PNG）……"));
+    dataset_export_png_action_ = data_export_menu->addAction(uiText("PNG Image Sequence...", "PNG 图片序列……"));
+    dataset_export_png_action_->setObjectName(QStringLiteral("datasetExportPngAction"));
     dataset_export_images_button_->setMenu(data_export_menu);
     connect(dataset_export_common_action_, &QAction::triggered, this, [this] { exportLoadedDatasetCommon(); });
-    connect(dataset_export_images_action_, &QAction::triggered, this, [this] { exportLoadedDatasetImages(); });
+    connect(dataset_export_images_action_, &QAction::triggered, this, [this] { exportLoadedDatasetImages(ImageSequenceFormat::Original); });
+    connect(dataset_export_png_action_, &QAction::triggered, this, [this] { exportLoadedDatasetImages(ImageSequenceFormat::Png); });
     dataset_metadata_toggle_button_ = new QPushButton(
         uiText("Show Metadata", "显示 Metadata"), dataset_page_);
     dataset_metadata_toggle_button_->setObjectName(
@@ -4181,10 +4185,12 @@ class MainWindow : public QMainWindow {
     return rejected == 2;
   }
 
-  bool runImageExportSelfTest(const QString& directory, const QString& parent) {
+  bool runImageExportSelfTest(const QString& directory, const QString& parent, bool png) {
     loadRecordedDataset(directory, false);
-    if (!dataset_export_images_button_->isEnabled()) return false;
-    const auto destination=QDir(parent).filePath(QFileInfo(directory).fileName()+QStringLiteral("-images"));
+    auto* action=png?dataset_export_png_action_:dataset_export_images_action_;
+    if (!dataset_export_images_button_->isEnabled() || !action->isEnabled()) return false;
+    const auto destination=QDir(parent).filePath(QFileInfo(directory).fileName()+
+        (png?QStringLiteral("-png"):QStringLiteral("-images")));
     if(QFileInfo::exists(destination))return false;
     bool chose=false,reported=false;
     QTimer dialogs;
@@ -4195,7 +4201,7 @@ class MainWindow : public QMainWindow {
         reported=message->icon()==QMessageBox::Information;message->accept();
       }
     });
-    dialogs.start(30);dataset_export_images_action_->trigger();dialogs.stop();
+    dialogs.start(30);action->trigger();dialogs.stop();
     return chose&&reported&&QFileInfo::exists(QDir(destination).filePath(QStringLiteral("export.json")));
   }
 
@@ -4212,12 +4218,12 @@ class MainWindow : public QMainWindow {
       } else if(auto* message=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
         reported=message->icon()==QMessageBox::Information;message->accept();
       }
-      if(common_export_running_){++heartbeats;if(cancel&&!cancelled){cancelled=true;close();}}
+      if(directory_export_running_){++heartbeats;if(cancel&&!cancelled){cancelled=true;close();}}
     });
     dialogs.start(5);dataset_export_common_action_->trigger();dialogs.stop();
     const bool output=QFileInfo::exists(QDir(destination).filePath(QStringLiteral("export.json")));
     std::cout<<"common_export_heartbeat="<<heartbeats<<" cancelled="<<cancelled<<'\n';
-    return chose&&heartbeats>0&&!common_export_running_&&!rosbag_export_running_&&
+    return chose&&heartbeats>0&&!directory_export_running_&&!rosbag_export_running_&&
         (cancel?(cancelled&&!output):(reported&&output));
   }
 
@@ -5298,7 +5304,7 @@ class MainWindow : public QMainWindow {
 
  protected:
   void closeEvent(QCloseEvent* event) override {
-    if(common_export_running_){common_export_cancel_=true;event->ignore();return;}
+    if(directory_export_running_){directory_export_cancel_=true;event->ignore();return;}
     cors_session_.stop();
     stopWorker();
     dataset_recorder_.stop();
@@ -7652,6 +7658,7 @@ class MainWindow : public QMainWindow {
         dataset_export_images_button_->setEnabled(can_export);
         dataset_export_common_action_->setEnabled(can_export);
         dataset_export_images_action_->setEnabled(can_export&&dataset_image_export_available_);
+        dataset_export_png_action_->setEnabled(can_export&&dataset_image_export_available_);
       }
       dataset_validate_button_->setEnabled(
           !dataset_recorder_.isActive() && !worker_running_ &&
@@ -9054,6 +9061,34 @@ class MainWindow : public QMainWindow {
     message.exec();
   }
 
+  template<class Result, class Operation>
+  Result runDirectoryExport(const QString& title, const QString& progressText, Operation operation) {
+    QProgressDialog progress(uiText("Preparing export...", "正在准备导出……"),uiText("Cancel", "取消"),0,0,this);
+    progress.setWindowTitle(title);progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(0);progress.setAutoClose(false);
+    connect(&progress,&QProgressDialog::canceled,this,[this] { directory_export_cancel_=true; });
+    directory_export_cancel_=false;directory_export_running_=true;rosbag_export_running_=true;refreshControls();progress.show();
+    // The worker never accesses Qt widgets. Only a small progress mailbox crosses threads.
+    std::mutex mutex;uint64_t count=0;std::string stream;
+    Result result;
+    try {
+      auto future=std::async(std::launch::async,[&] {
+        return operation(
+            [&](uint64_t n,const std::string& name){std::lock_guard<std::mutex> lock(mutex);count=n;stream=name;},
+            [&]{return directory_export_cancel_.load();});
+      });
+      QEventLoop loop;QTimer timer;
+      connect(&timer,&QTimer::timeout,&loop,[&] {
+        {std::lock_guard<std::mutex> lock(mutex);if(!stream.empty())progress.setLabelText(
+            progressText.arg(toQString(stream)).arg(count));}
+        if(future.wait_for(std::chrono::milliseconds(0))==std::future_status::ready)loop.quit();
+      });
+      timer.start(50);loop.exec();timer.stop();result=future.get();
+    }catch(const std::exception& e){result.error=e.what();}
+    progress.close();directory_export_running_=false;rosbag_export_running_=false;refreshControls();
+    return result;
+  }
+
   void exportLoadedDatasetCommon() {
     if(loaded_dataset_root_.isEmpty()||worker_running_||rosbag_export_running_||dataset_recorder_.isActive()||rawRecordingActive())return;
     setDatasetPlaybackActive(false);
@@ -9064,29 +9099,12 @@ class MainWindow : public QMainWindow {
     const auto base=QDir(parent).filePath(QFileInfo(loaded_dataset_root_).fileName()+QStringLiteral("-common"));
     QString output=base;for(unsigned n=2;QFileInfo::exists(output);++n)output=base+QStringLiteral("-%1").arg(n);
     const auto source=toFilesystemPath(loaded_dataset_root_),destination=toFilesystemPath(output);
-    QProgressDialog progress(uiText("Preparing export...", "正在准备导出……"),uiText("Cancel", "取消"),0,0,this);
-    progress.setWindowTitle(uiText("Export Common Dataset", "导出通用数据集"));progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(0);progress.setAutoClose(false);
-    common_export_cancel_=false;common_export_running_=true;rosbag_export_running_=true;refreshControls();progress.show();
-    // The worker never accesses Qt widgets. Only a small progress mailbox crosses threads.
-    std::mutex mutex;uint64_t count=0;std::string stream;
-    prism_viewer::dataset::CommonExportResult result;
-    try {
-      auto future=std::async(std::launch::async,[&,source,destination] {
-        return prism_viewer::dataset::exportCommonDataset(source,destination,
-            [&](uint64_t n,const std::string& name){std::lock_guard<std::mutex> lock(mutex);count=n;stream=name;},
-            [&]{return common_export_cancel_.load();});
-      });
-      QEventLoop loop;QTimer timer;
-      connect(&timer,&QTimer::timeout,&loop,[&] {
-        if(progress.wasCanceled())common_export_cancel_=true;
-        {std::lock_guard<std::mutex> lock(mutex);if(!stream.empty())progress.setLabelText(
-            uiText("Exporting %1 · %2 records", "正在导出 %1 · %2 条记录").arg(toQString(stream)).arg(count));}
-        if(future.wait_for(std::chrono::milliseconds(0))==std::future_status::ready)loop.quit();
-      });
-      timer.start(50);loop.exec();timer.stop();result=future.get();
-    }catch(const std::exception& e){result.error=e.what();}
-    progress.close();common_export_running_=false;rosbag_export_running_=false;refreshControls();
+    const auto result=runDirectoryExport<prism_viewer::dataset::CommonExportResult>(
+        uiText("Export Common Dataset", "导出通用数据集"),
+        uiText("Exporting %1 · %2 records", "正在导出 %1 · %2 条记录"),
+        [source,destination](const auto& progress,const auto& cancelled) {
+          return prism_viewer::dataset::exportCommonDataset(source,destination,progress,cancelled);
+        });
     if(result.success)QMessageBox::information(this,uiText("Dataset exported", "数据集已导出"),
         uiText("Saved to:\n%1\n\nCamera 0/1/2/3: %2 / %3 / %4 / %5 images\nIMU 0/1: %6 / %7 samples\nLiDAR: %8 points in %9 PCD files\nLiDAR IMU: %10 samples\n\nIncludes available RTK/GNSS data, timestamps and device metadata. See export.json and README.txt for missing streams and time domains.",
                "已保存到：\n%1\n\n相机 0/1/2/3：%2 / %3 / %4 / %5 张\nIMU 0/1：%6 / %7 个样本\n雷达：%8 个点，%9 个 PCD 文件\n雷达 IMU：%10 个样本\n\n包含已录制的 RTK/GNSS 数据、时间戳和设备元数据。缺失数据流和时间域说明见 export.json、README.txt。")
@@ -9095,7 +9113,7 @@ class MainWindow : public QMainWindow {
     else if(!result.cancelled)QMessageBox::warning(this,uiText("Dataset export failed", "数据集导出失败"),toQString(result.error));
   }
 
-  void exportLoadedDatasetImages() {
+  void exportLoadedDatasetImages(ImageSequenceFormat format) {
     if (!dataset_image_export_available_ || loaded_dataset_root_.isEmpty() || worker_running_ || rosbag_export_running_ ||
         dataset_recorder_.isActive() || rawRecordingActive()) return;
     setDatasetPlaybackActive(false);
@@ -9104,22 +9122,26 @@ class MainWindow : public QMainWindow {
         QFileDialog::ShowDirsOnly | QFileDialog::DontUseNativeDialog);
     if (parent.isEmpty()) return;
     if (worker_running_ || rosbag_export_running_ || dataset_recorder_.isActive() || rawRecordingActive()) return;
-    const auto base = QDir(parent).filePath(QFileInfo(loaded_dataset_root_).fileName() + QStringLiteral("-images"));
-    QString output=base;for(unsigned n=2;QFileInfo::exists(output);++n)output=base+QStringLiteral("-%1").arg(n);
-    const auto source=toFilesystemPath(loaded_dataset_root_);
-    QProgressDialog progress(uiText("Preparing images...", "正在准备图片……"),uiText("Cancel", "取消"),0,0,this);
-    progress.setWindowTitle(uiText("Export Images", "导出图片序列"));progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(0);progress.setAutoClose(false);progress.show();
-    rosbag_export_running_=true;refreshControls();
-    const auto result=prism_viewer::dataset::exportImageSequence(source,toFilesystemPath(output),
-        [&progress](uint64_t count,const std::string& camera){progress.setLabelText(uiText("Exported %1 images · %2", "已导出 %1 张 · %2").arg(count).arg(toQString(camera)));QApplication::processEvents();},
-        [&progress]{QApplication::processEvents();return progress.wasCanceled();});
-    rosbag_export_running_=false;progress.close();refreshControls();
-    if(result.success)QMessageBox::information(this,uiText("Images exported", "图片序列已导出"),
-        uiText("Saved to:\n%1\n\nCamera 0/1/2/3: %2 / %3 / %4 / %5\nJPEG is unchanged. RAW8 PNG preserves native Bayer pixels. Each folder includes frames.csv.",
-               "已保存到：\n%1\n\n相机 0/1/2/3：%2 / %3 / %4 / %5 张\nJPEG 保留原始内容；RAW8 PNG 保留原生 Bayer 像素。各目录包含 frames.csv。")
-        .arg(output).arg(result.images[0]).arg(result.images[1]).arg(result.images[2]).arg(result.images[3]));
-    else if(!result.cancelled)QMessageBox::warning(this,uiText("Image export failed", "图片导出失败"),toQString(result.error));
+    const bool png=format==ImageSequenceFormat::Png;
+    const auto output=prism_viewer::dataset::nextImageSequencePath(loaded_dataset_root_,parent,format);
+    const auto source=toFilesystemPath(loaded_dataset_root_),destination=toFilesystemPath(output);
+    const auto result=runDirectoryExport<prism_viewer::dataset::ImageSequenceExportResult>(
+        png?uiText("Export PNG Images", "导出 PNG 图片序列"):uiText("Export Images", "导出图片序列"),
+        uiText("%1 · %2 images exported", "%1 · 已导出 %2 张图片"),
+        [source,destination,format](const auto& progress,const auto& cancelled) {
+          return prism_viewer::dataset::exportImageSequence(source,destination,progress,cancelled,format);
+        });
+    if(result.success) {
+      const auto detail=png
+        ? uiText("PNG preserves decoded JPEG pixels and native RAW8 Bayer samples.",
+                 "PNG 保留 JPEG 解码后的像素和 RAW8 原生 Bayer 像素。")
+        : uiText("JPEG is unchanged. RAW8 PNG preserves native Bayer pixels.",
+                 "JPEG 保留原始内容。RAW8 PNG 保留原生 Bayer 像素。");
+      QMessageBox::information(this,uiText("Images exported", "图片序列已导出"),
+        uiText("Saved to\n%1\n\nCamera 0/1/2/3: %2 / %3 / %4 / %5\n%6 Each folder includes frames.csv.",
+               "已保存到\n%1\n\n相机 0/1/2/3：%2 / %3 / %4 / %5 张\n%6各目录包含 frames.csv。")
+        .arg(output).arg(result.images[0]).arg(result.images[1]).arg(result.images[2]).arg(result.images[3]).arg(detail));
+    } else if(!result.cancelled)QMessageBox::warning(this,uiText("Image export failed", "图片导出失败"),toQString(result.error));
   }
 
   void exportLoadedDatasetRosbag(RosbagFormat format) {
@@ -11530,6 +11552,7 @@ class MainWindow : public QMainWindow {
   QPushButton* dataset_export_images_button_ = nullptr;
   QAction* dataset_export_common_action_ = nullptr;
   QAction* dataset_export_images_action_ = nullptr;
+  QAction* dataset_export_png_action_ = nullptr;
   bool dataset_image_export_available_ = false;
   QPushButton* dataset_metadata_toggle_button_ = nullptr;
   QLabel* dataset_path_label_ = nullptr;
@@ -11595,8 +11618,8 @@ class MainWindow : public QMainWindow {
   uint64_t dataset_presented_frames_ = 0;
   uint64_t raw_dataset_ready_generation_ = 0;
   bool rosbag_export_running_ = false;
-  bool common_export_running_ = false;
-  std::atomic<bool> common_export_cancel_{false};
+  bool directory_export_running_ = false;
+  std::atomic<bool> directory_export_cancel_{false};
   QPlainTextEdit* meta_text_ = nullptr;
   QTimer* profile_meta_timer_ = nullptr;
   std::array<QString,4> profile_meta_rows_{};
@@ -12717,7 +12740,8 @@ int runViewerApplication(int argc, char** argv) {
   }
   const int image_export_test=command_line.indexOf(QStringLiteral("--image-export-self-test"));
   if(image_export_test>=0&&image_export_test+2<command_line.size()) {
-    const bool ok=window.runImageExportSelfTest(command_line[image_export_test+1],command_line[image_export_test+2]);
+    const bool ok=window.runImageExportSelfTest(command_line[image_export_test+1],command_line[image_export_test+2],
+                                                command_line.contains(QStringLiteral("--png")));
     std::cout<<"image_export_ui_self_test="<<(ok?"PASS":"FAIL")<<'\n';return ok?0:27;
   }
   if (command_line.contains(QStringLiteral("--recording-usb-self-test"))) {
