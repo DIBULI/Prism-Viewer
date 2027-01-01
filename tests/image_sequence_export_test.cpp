@@ -15,6 +15,49 @@ namespace fs=std::filesystem;
 void check(bool ok,const std::string& text){if(!ok)throw std::runtime_error(text);}
 QByteArray readFile(const fs::path& p){QFile f(prism_viewer::common::fromFilesystemPath(p));check(f.open(QIODevice::ReadOnly),"read");return f.readAll();}
 QByteArray jpeg(){QImage im(1280,1024,QImage::Format_RGB32);im.fill(QColor(40,90,120));QByteArray b;QBuffer f(&b);f.open(QIODevice::WriteOnly);check(im.save(&f,"JPEG"),"jpeg fixture");return b;}
+// Both single-component JPEG and MPP's neutral-chroma JPEG are valid Mono inputs.
+std::array<QByteArray,4> monoFixture(const fs::path& dir) {
+  fs::create_directory(dir);
+  raw_fixture::save(dir/"dataset.info",
+      "format=prism-dataset-v6\ndevice_model=413GSV0-Mono\ndevice_serial=mono-fixture\ncomplete=1\n");
+  std::array<QByteArray,4> originals;
+  for (unsigned c=0;c<4;++c) {
+    QImage image(1280,1024,QImage::Format_Grayscale8);
+    for (int y=0;y<image.height();++y) {
+      auto* row=image.scanLine(y);
+      for (int x=0;x<image.width();++x) row[x]=uint8_t(x+y+31*c);
+    }
+    if (c%2) image=image.convertToFormat(QImage::Format_RGB32);
+    QBuffer file(&originals[c]);
+    check(file.open(QIODevice::WriteOnly) && image.save(&file,"JPEG"),"Mono JPEG fixture");
+    const auto prefix="cam"+std::to_string(c);
+    raw_fixture::save(dir/(prefix+".bin"),originals[c].toStdString());
+    raw_fixture::save(dir/(prefix+".tum"),"1.000000 "+prefix+".bin 0 "+std::to_string(originals[c].size())+" 1500\n");
+  }
+  return originals;
+}
+void checkMono(const fs::path& root,const std::array<QByteArray,4>& originals) {
+  auto data=inspectImageSequence(root/"mono");
+  check(!data.profile && data.metadata.at("device_model")=="413GSV0-Mono","Mono record path");
+  for (const auto* suffix:{"mono-png","mono-images"}) {
+    const auto receipt=QJsonDocument::fromJson(readFile(root/suffix/"export.json")).object();
+    check(receipt["device_model"]=="413GSV0-Mono" && receipt["device_serial"]=="mono-fixture" &&
+          !receipt.contains("raw_pixels"),"Mono identity lost");
+  }
+  for (unsigned c=0;c<4;++c) {
+    check(data.cameras[c].size()==1 && !data.cameras[c][0].raw8,"unexpected Mono image entry");
+    const auto decoded=loadDatasetImage(data.cameras[c][0]);
+    check(decoded.size()==QSize(1280,1024) && decoded.allGray(),"Mono dataset playback");
+    const auto camera="camera"+std::to_string(c);
+    const auto png=root/"mono-png"/camera;
+    const auto bytes=readFile(png/"00000000_1000000.png");
+    check(bytes.size()>25 && bytes[24]==8 && bytes[25]==0,"PNG must be single-channel 8-bit");
+    check(QImage::fromData(bytes,"PNG").convertToFormat(QImage::Format_RGB32)==decoded.convertToFormat(QImage::Format_RGB32),
+          "Mono PNG pixels changed");
+    check(readFile(png/"frames.csv").contains("1280,1024,Gray8,,"),"invalid Mono CSV metadata");
+    check(readFile(root/"mono-images"/camera/"00000000_1000000.jpg")==originals[c],"Mono JPEG changed");
+  }
+}
 std::vector<uint8_t> mixedFrame(unsigned c){
   constexpr uint32_t id=7;constexpr uint64_t time=1234567;
   if(c==1||c==2){
@@ -68,8 +111,10 @@ int main(int argc,char** argv){
         std::cout<<name<<": "<<process.readAllStandardOutput().toStdString()<<process.readAllStandardError().toStdString();
         check(process.exitStatus()==QProcess::NormalExit&&process.exitCode()==0,"UI export failed");
       };
-      for(const auto* name:{"mixed","raw415","b8g2","partial413"})exportFromUi(name,false);
-      for(const auto* name:{"raw415","b8g2","partial413"})exportFromUi(name,true);
+      const auto mono=monoFixture(r/"mono");
+      for(const auto* name:{"mixed","raw415","b8g2","partial413","mono"})exportFromUi(name,false);
+      for(const auto* name:{"raw415","b8g2","partial413","mono"})exportFromUi(name,true);
+      checkMono(r,mono);
       check(readFile(r/"partial413-images/camera0/00000000_0.jpg")==j,"partial413 UI JPEG mismatch");
       check(QImage::fromData(readFile(r/"partial413-png/camera0/00000000_0.png"),"PNG").convertToFormat(QImage::Format_RGB888)
             ==QImage::fromData(j,"JPG").convertToFormat(QImage::Format_RGB888),
@@ -100,6 +145,15 @@ int main(int argc,char** argv){
       for(auto n:result.images)std::cout<<n<<' ';std::cout<<"PASS real JPEG bytes and all PNG pixels\n";return 0;
     }
     QTemporaryDir tmp;check(tmp.isValid(),"temp");auto root=prism_viewer::common::toFilesystemPath(tmp.path());
+    const auto mono=monoFixture(root/"mono");
+    auto monoJpeg=exportImageSequence(root/"mono",root/"mono-images");
+    auto monoPng=exportImageSequence(root/"mono",root/"mono-png",{},{},ImageSequenceFormat::Png);
+    check(monoJpeg.success && monoPng.success,monoJpeg.error+monoPng.error);
+    checkMono(root,mono);
+    const auto commonMono=exportCommonDataset(root/"mono",root/"mono-common");
+    check(commonMono.success && commonMono.images==monoJpeg.images,commonMono.error);
+    check(QJsonDocument::fromJson(readFile(root/"mono-common/export.json")).object()["device_model"]=="413GSV0-Mono",
+          "Mono common export mislabeled");
     auto legacy=root/"413";fs::create_directory(legacy);auto jpg=jpeg();
     raw_fixture::save(legacy/"dataset.info","format=prism-dataset-v6\ndevice_model=413GSV0\ncomplete=1\ntime_domain=unknown\n");
     for(unsigned c=0;c<4;++c){raw_fixture::save(legacy/("cam"+std::to_string(c)+".tum"),"0.000000 frames.bin 0 "+std::to_string(jpg.size())+" 1000\n");}
@@ -167,6 +221,6 @@ int main(int argc,char** argv){
     info.replace("complete=0","complete=1");raw_fixture::save(root/"21312/dataset.info",info.toStdString());
     {std::fstream f(root/"21312/camera1.pr8-stream",std::ios::in|std::ios::out|std::ios::binary);f.seekp(81);f.put(0);}
     check(!exportImageSequence(root/"21312",root/"corrupt").success&&!fs::exists(root/"corrupt"),"corrupt RAW published");
-    std::cout<<"PASS 413/JPEG exact + PNG colors;415/21312 PNG all pixels;metadata;cancel;bounds;corruption;source protection\n";
+    std::cout<<"PASS 413GSV0-Mono Gray8/JPEG and four-camera playback; 413/JPEG exact + PNG colors;415/21312 PNG all pixels;metadata;cancel;bounds;corruption;source protection\n";
   }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

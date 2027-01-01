@@ -225,6 +225,24 @@ int main(int argc, char** argv) {
   panel.setDeviceModel(prism::DeviceModel::Prism413GSV0);
   require(!apply->isEnabled(),"switching mixed to 413 invalidates old readback");
 
+  panel.setDeviceModel(prism::DeviceModel::Prism413GSV0Mono);
+  auto mono_limits = loaded_limits;
+  mono_limits.min_exposure_time_us = 30;
+  prism::ExposureConfiguration mono_config;
+  mono_config.automatic_camera_mask = 0;
+  mono_config.manual_exposure_time_us.fill(30);
+  panel.setConfiguration(mono_config, mono_limits);
+  require(min_exposure->minimum() == 30 && exposure0->minimum() == 30 &&
+          exposure0->value() == 30, "Mono manual and automatic limits reach 30 us");
+  exposure0->setValue(29);
+  apply_called = false;
+  apply->click();
+  require(apply_called && requested.manual_exposure_time_us[0] == 30 &&
+          requested_limits.min_exposure_time_us == 30, "Mono apply respects the floor");
+  panel.setDeviceModel(prism::DeviceModel::Prism413GSV0);
+  require(!apply->isEnabled() && min_exposure->minimum() == 50 &&
+          exposure0->minimum() == 50, "413 rejects stale Mono limits");
+
   // The unit decision is explicit DeviceInfo, not a heuristic based on FPS.
   panel.setCameraFps(2u);
   require(exposure0->suffix() == QStringLiteral(" us"),

@@ -26,9 +26,19 @@ struct Client {
 
 int main() {
   try {
-    for (auto model : {prism::DeviceModel::Prism413GSV0, prism::DeviceModel::Prism415RSV0, prism::DeviceModel::Prism21312V0}) {
+    using Model = prism::DeviceModel;
+    using prism_viewer::refresh413Model;
+    require(refresh413Model(Model::Prism413GSV0,Model::Prism413GSV0Mono)==Model::Prism413GSV0Mono,
+            "online Mono identity lost after fallback");
+    require(refresh413Model(Model::Prism413GSV0Mono,Model::Unknown)==Model::Prism413GSV0Mono,
+            "transient loss of board status changed Mono recording identity");
+    require(refresh413Model(Model::Prism415RSV0,Model::Prism413GSV0Mono)==Model::Prism415RSV0,
+            "model refresh changed capture path");
+    for (auto model : {prism::DeviceModel::Prism413GSV0, prism::DeviceModel::Prism413GSV0Mono,
+                       prism::DeviceModel::Prism415RSV0, prism::DeviceModel::Prism21312V0}) {
       const auto product = prism_viewer::captureProduct(model);
-      const unsigned expected = model == prism::DeviceModel::Prism413GSV0 ? 0 : model == prism::DeviceModel::Prism21312V0 ? 3 : 7;
+      const unsigned expected = model == prism::DeviceModel::Prism415RSV0 ? 7 : model == prism::DeviceModel::Prism21312V0 ? 3 : 0;
+      require(prism_viewer::supportsCapture(model) && prism_viewer::usesProfileCapture(model) == (expected != 0), "wrong stream path");
       require(prism_viewer::captureOptions(product) == expected, "wrong options");
       Client client;
       require(prism_viewer::startProductCapture(client, product) == int(expected),
@@ -53,7 +63,7 @@ int main() {
       } catch (const std::invalid_argument&) { threw = true; }
       require(threw && client.calls == 0, "invalid selection sent START");
     }
-    std::cout << "413GSV0=0, 415RSV0=7, 21312V0=3; invalid/rejected START never retried\n";
+    std::cout << "413GSV0 / 413GSV0-Mono=0, 415RSV0=7, 21312V0=3; invalid/rejected START never retried\n";
     return 0;
   } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

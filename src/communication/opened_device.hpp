@@ -27,7 +27,8 @@ OpenedDevice readOpenedDeviceSnapshot(Client& client, ReadInfo read_info,
   opened.path = client.path();
   if(legacy_model!=prism::DeviceModel::Unknown){
     if((opened.device_info.info_version!=3&&opened.device_info.info_version!=4)||
-        opened.device_info.device_model!=prism::DeviceModel::Unknown||!supportsCapture(legacy_model))
+        opened.device_info.device_model!=prism::DeviceModel::Unknown||!supportsCapture(legacy_model)||
+        legacy_model==prism::DeviceModel::Prism413GSV0Mono)
       throw std::runtime_error("Model selection is only available for legacy DeviceInfo v3/v4");
     opened.device_info.device_model=legacy_model;opened.legacy_model_selected=true;
   }

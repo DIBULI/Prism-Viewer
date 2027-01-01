@@ -252,7 +252,7 @@ CommonExportResult exportCommonDataset(const fs::path& source,const fs::path& de
     need(!destination.empty()&&!fs::exists(fs::symlink_status(destination)),"Choose a new output directory; existing files will not be replaced");
     need(fs::is_directory(destination.parent_path())&&!within(fs::weakly_canonical(destination),ctx.root),"Output must be outside source with an existing parent directory");
     auto meta=metadata(ctx);const auto identity=readDatasetIdentity(ctx.root);
-    need(identity.model=="413GSV0"||identity.model=="415RSV0"||identity.model=="21312V0","Unsupported dataset model");
+    need(identity.supportsExport(),"Unsupported dataset model");
     QTemporaryDir stage(common::fromFilesystemPath(destination.parent_path()/".prism-data-export-XXXXXX"));need(stage.isValid(),"Cannot create export staging directory");
     const auto dir=common::toFilesystemPath(stage.path());bool cameras=false;
     for(unsigned c=0;c<4;++c) {

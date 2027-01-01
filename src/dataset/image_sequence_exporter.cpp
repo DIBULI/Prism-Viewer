@@ -76,7 +76,7 @@ QString nextImageSequencePath(const QString& source,const QString& parent,ImageS
 ImageSequenceIndex inspectImageSequence(const std::filesystem::path& root,const DatasetValidationCancelCallback& cancelled) {
   ImageSequenceIndex result;cancel(cancelled);
   const auto identity=readDatasetIdentity(root);
-  need(identity.model=="413GSV0"||identity.model=="415RSV0"||identity.model=="21312V0","Unsupported camera model");
+  need(identity.supportsExport(),"Unsupported camera model");
   const auto info=root/"dataset.info";
   if(fs::exists(info)) {
     need(fs::file_size(info)<=1024*1024,"Oversized dataset.info");auto bytes=read(info,0,fs::file_size(info),root);
@@ -205,6 +205,10 @@ ImageSequenceExportResult exportImageSequence(const std::filesystem::path& root,
           QImage image=QImage::fromData(bytes,"JPG");need(!image.isNull(),"Cannot decode JPEG");width=image.width();height=image.height();
           if(data.profile)need(width==1280&&height==1024,"Unexpected JPEG geometry");
           if(pngOnly) {
+            // A monochrome MPP JPEG may use three components with neutral chroma.
+            // Normalize only the exported PNG, keeping the source JPEG untouched.
+            if (data.metadata.at("device_model") == "413GSV0-Mono")
+              image = image.convertToFormat(QImage::Format_Grayscale8);
             pixelFormat=image.format()==QImage::Format_Grayscale8?"Gray8":"RGB8";
             writePng(dest,image);
           } else {

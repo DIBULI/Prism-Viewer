@@ -139,7 +139,7 @@ else()
   endif()
 endif()
 if(NOT EXISTS "${PRISM_USB_SDK_RUNTIME}")
-  message(FATAL_ERROR "Missing Viewer 1.4.2 runtime: ${PRISM_USB_SDK_RUNTIME}. Use the pinned SDK (shared on Linux x64, static on ARM64).")
+  message(FATAL_ERROR "Missing Viewer ${PROJECT_VERSION} runtime: ${PRISM_USB_SDK_RUNTIME}. Use the pinned SDK (shared on Linux x64, static on ARM64).")
 endif()
 if(NOT WIN32)
   if(PRISM_LINUX_SDK_IS_STATIC)
@@ -1041,6 +1041,15 @@ if(BUILD_TESTING)
     COMMAND prism-viewer --dataset-playback-self-test
             "${CMAKE_CURRENT_BINARY_DIR}/test-output/dataset-recorder-full"
   )
+  add_test(NAME mono-recorder
+    COMMAND prism-viewer --dataset-recorder-self-test
+            "${CMAKE_CURRENT_BINARY_DIR}/test-output/mono-recorder" --mono)
+  add_test(NAME mono-playback-ui
+    COMMAND prism-viewer --dataset-playback-self-test
+            "${CMAKE_CURRENT_BINARY_DIR}/test-output/mono-recorder")
+  set_tests_properties(mono-recorder mono-playback-ui PROPERTIES
+    RUN_SERIAL TRUE ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  set_tests_properties(mono-playback-ui PROPERTIES DEPENDS mono-recorder)
   add_test(NAME dataset-playback-performance
     COMMAND prism-viewer --dataset-performance-self-test
             "${CMAKE_CURRENT_BINARY_DIR}/test-output/dataset-recorder-full")

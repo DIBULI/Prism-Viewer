@@ -19,6 +19,14 @@
 #include <utility>
 
 namespace prism_viewer::dataset {
+
+uint32_t datasetMinExposureUs(const std::string& model) {
+  // Historical Mono captures include 10–29 us samples. Preserve their original
+  // metadata for playback/export. The live control floor comes from the SDK.
+  constexpr uint32_t kRecordedMonoMinUs = 10u;
+  return model == "413GSV0-Mono" ? kRecordedMonoMinUs : prism::kCameraMinExposureUs;
+}
+
 namespace {
 
 constexpr uint64_t kMinimumRkClockRealtimeUs = 100000000000000ULL;
@@ -399,6 +407,7 @@ bool loadDatasetImageIndex(const std::filesystem::path& root, size_t camera,
   std::string line;
   uint64_t line_number = 0;
   try {
+    const auto min_exposure_us = datasetMinExposureUs(readDatasetIdentity(root).model);
     while (std::getline(input, line)) {
       ++line_number;
       if (line.empty() || line[0] == '#') continue;
@@ -427,7 +436,7 @@ bool loadDatasetImageIndex(const std::filesystem::path& root, size_t camera,
       }
       entry.byte_offset = byte_offset;
       entry.byte_size = static_cast<uint32_t>(byte_size);
-      if (exposure_us < prism::kCameraMinExposureUs ||
+      if (exposure_us < min_exposure_us ||
           exposure_us > prism::kCameraMaxExposureUs) {
         throw std::runtime_error("invalid actual exposure time");
       }
@@ -687,7 +696,7 @@ DatasetValidationResult validatePrismDatasetImpl(
         if (!(parser >> timestamp_text >> container >> offset >> size >>
               exposure_us) ||
             (parser >> trailing) || size == 0u || size > kMaximumJpegBytes ||
-            exposure_us < prism::kCameraMinExposureUs ||
+            exposure_us < datasetMinExposureUs(result.device_model) ||
             exposure_us > prism::kCameraMaxExposureUs) {
           addIssue(&result, DatasetValidationSeverity::Error, filename,
                    line_number,

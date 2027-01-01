@@ -4,11 +4,11 @@ Use the Viewer build of **Prism SDK 1.4.2** with `PRISM_VIEWER_LEGACY_HELLO=ON`.
 The initial host connection also recognizes Agent 1.2.0, 1.2.1, 1.3.0, 1.3.1, 1.4.0 and 1.4.1.
 Features depend on the connected device. The SDK runtime and the target Agent in
 an upgrade package must be 1.4.2. Keep the on-device SDK matched to the Agent.
-The target Sensor Board versions are 0.5.4 on 413GSV0 and 0.5.5 on 415RSV0.
+The target Sensor Board versions are 0.5.4 on 413GSV0 and 413GSV0-Mono, and 0.5.5 on 415RSV0.
 
 **Find LiDAR** is shown only after confirming Agent **1.4.2** on the connected
 device. It stays hidden when disconnected or when the version is unknown.
-The operation requires the Agent 1.4.2 build that includes the discovery
+The operation requires an Agent build that includes the discovery
 command. An earlier 1.4.2 build may connect but lack that command.
 Stop capture, enable LiDAR communication
 and choose **LiDAR → Network → Find LiDAR**. The connected device searches its
@@ -20,8 +20,11 @@ Select a result to fill the target IP. Confirm the host and subnet before
 selecting **Save and apply**. The search leaves the LiDAR's own IP unchanged.
 
 DeviceInfo selects the product automatically; no Linux-only environment switch
-is required. 413GSV0 keeps its existing MJPEG capture and exposure controls. 415RSV0
-requests four-camera external-trigger 2 FPS native RAW8 from matching firmware.
+is required. 413GSV0 and **413GSV0-Mono** both use four 1280 × 1024 MJPEG
+streams, saved frame rates and microsecond exposure controls. Mono requires
+a device that reports the Mono model. The Viewer preserves each original
+JPEG and exports decoded images as single-channel 8-bit grayscale PNGs.
+415RSV0 requests four-camera external-trigger 2 FPS native RAW8 from matching firmware.
 21312V0 uses its mixed-profile capture entry. Keep the SDK headers and
 runtime from the same build. Device identification and optional capabilities
 are checked after the version handshake.
@@ -121,7 +124,7 @@ graphics tab. The retired Agent software RTK raw/smoothed queries, result
 widgets and `gps_rtk.csv` recording/playback are removed; legacy result
 datasets are unsupported. Existing files are never migrated or deleted.
 This source requires matching SDK headers/libraries with Runtime ABI 19.
-413GSV0 retains four-camera unified automatic exposure with active-camera feedback
+413GSV0 and 413GSV0-Mono use four-camera unified automatic exposure with active-camera feedback
 and highlight protection. 415RSV0 uses the separate native control panel
 described above (requires the current matching firmware).
 The current firmware publishes only internally aligned IMU samples; startup or
@@ -181,7 +184,11 @@ in the current user's local Qt settings.
 
 ## Pinned 1.4.2 SDK
 
-Clone recursively or run `git submodule update --init --recursive`. Viewer uses Runtime API 19, Network API 4 and the separate Find LiDAR API 1. The Viewer libraries under `runtime/viewer` negotiate a supported older Agent for migration. Custom builds should point `PRISM_USB_SDK_ROOT` to the entire matching SDK package.
+Set `PRISM_USB_SDK_ROOT` to the entire 1.4.2 SDK package with its Viewer
+runtime. A release checkout with a matching SDK submodule also supports
+`git submodule update --init --recursive`. Viewer uses Runtime API 19,
+Network API 4 and Find LiDAR API 1. Only the libraries under `runtime/viewer`
+negotiate older Agent versions for migration.
 
 The `sdk-runtime` test checks the actual linked/loaded libraries and all required
 extension versions without connecting to hardware.
@@ -246,12 +253,13 @@ Choose **Original dataset + PNG images** to keep the original recording
 and save a separate `<dataset>-png` folder beside it. For a recording
 already on this computer, use **Export Data → PNG Image Sequence**.
 Each camera gets its own PNG files and `frames.csv`. On 413GSV0 the files
-preserve the decoded JPEG colors. On 415RSV0 they contain native 8-bit Bayer
+preserve the decoded JPEG colors. On 413GSV0-Mono they preserve the decoded
+JPEG grayscale values. On 415RSV0 they contain native 8-bit Bayer
 samples from B8G2 or PRG8. See the [image export guide](docs/image-sequence-export.md).
 
 **Export Data → Common Directory** converts all recorded sensors to original
 JPEG / lossless RAW8 PNG, per-sample IMU and RTK/GNSS CSV, and LiDAR PCD files.
-It supports 413GSV0, 415RSV0 and 21312V0, retaining timestamps, device serial and
+It supports 413GSV0, 413GSV0-Mono, 415RSV0 and 21312V0, retaining timestamps, device serial and
 frame metadata. Conversion runs in the background and can be cancelled.
 See [common directory export](docs/common-export.md) for formats and time domains.
 
@@ -398,8 +406,13 @@ glibc and display drivers come from the host.
 
 ## Exposure controls
 
-413GSV0 retains its existing microsecond/gain controls and synchronous SDK setting
-interface. 415RSV0 displays integer integration rows, not microseconds or RB delay.
+413GSV0 and 413GSV0-Mono share the existing microsecond/gain controls and synchronous SDK setting
+interface. The 413GSV0-Mono minimum is 30 µs for manual and automatic exposure
+when the matching 1.4.2 Agent and 0.5.4 Mono board are installed. Select 30 µs
+as the lower limit before entering a 30 µs manual value if the configured
+minimum is higher. The color 413GSV0 minimum remains 50 µs. Short exposures
+are preserved during recording, playback and export.
+415RSV0 displays integer integration rows.
 During 415RSV0 capture, row changes (3–4096, within device-reported limits) use the
 asynchronous API at 1× gain: no STOP/restart, automatic retry, frame discard, or
 transition-state labels. Replies are checked while the capture loop continues

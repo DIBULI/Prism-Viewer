@@ -80,6 +80,12 @@ int main(int argc,char** argv){
     uniform(labelPixmap(tile).toImage(),lut[120]);
   }
   // Legacy JPEG/413GSV0/default images are unmarked; retain previous sampling.
+  QImage mono(1280,1024,QImage::Format_Grayscale8);
+  mono.fill(83);
+  require(!isRaw8Preview(mono) && raw8SrgbDisplay(mono)==mono && raw8ThumbnailSource(mono)==mono,
+          "413GSV0-Mono incorrectly routed through Bayer preview");
+  tile.setImage(mono);
+  uniform(labelPixmap(tile).toImage(),83);
   QImage jpeg(1280,1024,QImage::Format_RGB32);
   for(int y=0;y<jpeg.height();++y)for(int x=0;x<jpeg.width();++x)
     jpeg.setPixel(x,y,qRgb(x%256,y%256,(x+y)%256));

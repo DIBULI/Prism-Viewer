@@ -8,6 +8,7 @@
 | 数据集 | PNG 图片序列 `-png` | 仅图片序列 `-images` |
 | --- | --- | --- |
 | 413GSV0 | 四路 JPEG 解码为原尺寸彩色 PNG | 四路原始 JPEG |
+| 413GSV0-Mono | 四路 JPEG 解码为原尺寸 8 位单通道灰度 PNG | 四路原始 JPEG |
 | 415RSV0 | 四路 5120×3072 原生 Bayer PNG，兼容 B8G2 和 PRG8 | 同左 |
 | 21312V0 | cam0/3 的 JPEG 转 PNG，cam1/2 为 4096×3072 Bayer PNG | cam0/3 保留原始 JPEG，cam1/2 为 Bayer PNG |
 

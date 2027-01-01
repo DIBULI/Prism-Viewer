@@ -19,6 +19,10 @@ struct DatasetIdentity {
   bool defaulted = true;
   bool raw8_recording = false;
   bool mixed_recording = false;
+  bool supportsExport() const {
+    return model == "413GSV0" || model == "413GSV0-Mono" ||
+           model == "415RSV0" || model == "21312V0";
+  }
 };
 
 // Additive metadata: never infer a model from directory names or image sizes.
@@ -84,6 +88,9 @@ inline DatasetIdentity readDatasetIdentity(const std::filesystem::path& root) {
         model.compare(QStringLiteral("Prism-413GSV0"), Qt::CaseInsensitive) == 0 ||
         model.compare(QStringLiteral("413GSV0"), Qt::CaseInsensitive) == 0)
       return QStringLiteral("413GSV0");
+    if (model.compare(QStringLiteral("Prism-413GSV0-Mono"), Qt::CaseInsensitive) == 0 ||
+        model.compare(QStringLiteral("413GSV0-Mono"), Qt::CaseInsensitive) == 0)
+      return QStringLiteral("413GSV0-Mono");
     if (model.compare(QStringLiteral("Prism-415RSV0"), Qt::CaseInsensitive) == 0 ||
         model.compare(QStringLiteral("415RSV0"), Qt::CaseInsensitive) == 0)
       return QStringLiteral("415RSV0");
@@ -107,6 +114,8 @@ inline DatasetIdentity readDatasetIdentity(const std::filesystem::path& root) {
     result.model = model.toStdString();
     result.defaulted = false;
   }
+  if (result.model == "413GSV0-Mono" && (result.raw8_recording || result.mixed_recording))
+    throw std::runtime_error("413GSV0-Mono expects a JPEG dataset");
   return result;
 }
 

@@ -975,7 +975,8 @@ class DatasetRecorder {
       for (size_t i = 0; i < jpeg_set.size(); ++i)
         if (!jpeg_set[i].empty())
           exposure_valid = exposure_valid &&
-              metadata.exposure_us[i] >= prism::kCameraMinExposureUs &&
+              metadata.exposure_us[i] >= prism_viewer::dataset::datasetMinExposureUs(
+                  received_policy_.device_model) &&
               metadata.exposure_us[i] <= prism::kCameraMaxExposureUs;
       if (!exposure_valid) {
         ++dropped_frame_sets_;
@@ -4516,7 +4517,8 @@ class MainWindow : public QMainWindow {
           dataset_imu_plot_->sampleCount(1) == 1u &&
           dataset_lidar_point_cloud_widget_->pointCount() == 2u;
     }
-    bool models_ok = dataset_summary_label_->text().contains(QStringLiteral("413GSV0"));
+    const auto expected_model = toQString(prism_viewer::dataset::readDatasetIdentity(toFilesystemPath(directory)).model);
+    bool models_ok = dataset_summary_label_->text().contains(expected_model);
     {
       // Test-owned fixture: model-only loading must clear any previous timeline.
       const auto model_root = toFilesystemPath(directory) / "model-only-fixture";
@@ -4530,7 +4532,7 @@ class MainWindow : public QMainWindow {
           !dataset_playback_button_->isEnabled() && !dataset_export_rosbag_button_->isEnabled();
       loadRecordedDataset(directory, false);
       models_ok = models_ok && !dataset_metadata_only_ &&
-          dataset_summary_label_->text().contains(QStringLiteral("413GSV0"));
+          dataset_summary_label_->text().contains(expected_model);
     }
     const bool success = models_ok && streams_loaded && events_dispatched && imu_rendered &&
                          lidar_rendered && overview_rendered && retired_rtk_absent &&
@@ -4695,7 +4697,8 @@ class MainWindow : public QMainWindow {
     // Exercise repeated product switches using the real setup path, without
     // enumerating hardware or opening a transport.
     for (auto model : {prism::DeviceModel::Prism415RSV0, prism::DeviceModel::Prism413GSV0,
-                       prism::DeviceModel::Prism21312V0, prism::DeviceModel::Prism415RSV0}) {
+                       prism::DeviceModel::Prism413GSV0Mono, prism::DeviceModel::Prism21312V0,
+                       prism::DeviceModel::Prism415RSV0}) {
       configureCameraTools(model);
       const bool native = model == prism::DeviceModel::Prism415RSV0;
       const bool profile = prism_viewer::usesProfileCapture(model);
@@ -4728,7 +4731,7 @@ class MainWindow : public QMainWindow {
                 << " ok=" << ok << '\n';
       if (!screenshot_prefix.isEmpty() && model != prism::DeviceModel::Prism21312V0) {
         QApplication::processEvents();
-        const auto name = native ? QStringLiteral("415RSV0") : QStringLiteral("413GSV0");
+        const auto name = QString::fromLatin1(prism::deviceModelName(model));
         ok = camera_tools_->grab().save(screenshot_prefix + name + QStringLiteral("-exposure.png")) && ok;
         camera_tools_->setCurrentIndex(0);
         QApplication::processEvents();
@@ -6976,9 +6979,11 @@ class MainWindow : public QMainWindow {
     // current link after both have closed, before creating or replacing files.
     if (!worker_running_ || dataset_recorder_.isActive()) return;
     std::string recording_device_serial;
+    auto recording_model = capture_model_.load();
     try {
       const auto info = runCorsUsbCommand([this]() { return client_.deviceInfo(); });
       recording_device_serial=info.product_serial;
+      recording_model = prism_viewer::refresh413Model(recording_model, info.device_model);
       recording_usb_gate_.observe(info.usb_speed, std::chrono::steady_clock::now());
     } catch (...) {
       recording_usb_gate_.reset();
@@ -6995,7 +7000,7 @@ class MainWindow : public QMainWindow {
         (mode != DatasetRecordingMode::ImuOnly || lidar_model != prism::LidarModel::Xt32);
     const DatasetTimestampDomain timestamp_domain =
         datasetTimestampDomainForProvider(latest_time_sync_provider_);
-    DatasetRecorder::ReceivedStreamsPolicy policy{true,false,prism::deviceModelName(capture_model_.load()),recording_device_serial};
+    DatasetRecorder::ReceivedStreamsPolicy policy{true,false,prism::deviceModelName(recording_model),recording_device_serial};
     std::string error;
     if (!dataset_recorder_.start(toFilesystemPath(selected_directory),
                                  overwrite, mode, record_lidar_streams,
@@ -8088,7 +8093,8 @@ class MainWindow : public QMainWindow {
     const auto observed_at = std::chrono::steady_clock::now();
     auto effective_info = info;
     if (effective_info.device_model == prism::DeviceModel::Unknown)
-      effective_info.device_model = prism::DeviceModel::Prism413GSV0;
+      effective_info.device_model = capture_model_.load() == prism::DeviceModel::Prism413GSV0Mono
+          ? prism::DeviceModel::Prism413GSV0Mono : prism::DeviceModel::Prism413GSV0;
     post([this, info = effective_info, time_sync_provider, observed_at]() {
       recording_usb_gate_.observe(info.usb_speed, observed_at);
       enforceRecordingUsbLink();
@@ -10569,7 +10575,8 @@ class MainWindow : public QMainWindow {
     bool aggregate_stream_stop_attempted = false;
     bool camera_progress_stalled = false;
     try {
-      const auto capture_product = prism_viewer::captureProduct(capture_model_.load());
+      auto model = capture_model_.load();
+      const auto capture_product = prism_viewer::captureProduct(model);
       if (!client_.isOpen()) {
         throw std::runtime_error("device is not open");
       }
@@ -10590,6 +10597,10 @@ class MainWindow : public QMainWindow {
           capture_device_info_at = std::chrono::steady_clock::now();
           updateDeviceInfo(info, status.time_sync_provider);
           sensor_board_link_ready = info.sensor_board_online;
+          if (sensor_board_link_ready) {
+            model = prism_viewer::refresh413Model(model, info.device_model);
+            capture_model_.store(model);
+          }
           if(!profile_preview) {
             updateGnssTimingStatus(withClientIo(
                 [this]() { return client_.gnssTimingStatus(); }));
@@ -10629,11 +10640,9 @@ class MainWindow : public QMainWindow {
        */
       appendLog(QStringLiteral("Capture START options=%1 (%2)")
                     .arg(prism_viewer::captureOptions(capture_product))
-                    .arg(capture_product == prism_viewer::CaptureProduct::Strict415RSV0
-                             ? QStringLiteral("415RSV0, 2 FPS")
-                             : capture_product == prism_viewer::CaptureProduct::Mixed21312V0
-                                   ? QStringLiteral("21312V0, saved FPS")
-                                   : QStringLiteral("413GSV0, saved FPS")));
+                    .arg(QString::fromLatin1(prism::deviceModelName(model)) +
+                         (capture_product == prism_viewer::CaptureProduct::Strict415RSV0
+                              ? QStringLiteral(", 2 FPS") : QStringLiteral(", saved FPS"))));
       aggregate_stream_start_attempted = true;
       const auto status = withClientIo(
           [this, capture_product]() {
@@ -11847,13 +11856,16 @@ int runViewerApplication(int argc, char** argv) {
         }
       }
     }
+    const bool mono = !test_imu_only && command_line.contains(QStringLiteral("--mono"));
+    DatasetRecorder::ReceivedStreamsPolicy fixture_policy;
+    if (mono) fixture_policy.device_model = prism::deviceModelName(prism::DeviceModel::Prism413GSV0Mono);
     DatasetRecorder recorder;
     std::string error;
     if (!recorder.start(
             test_root, true,
             test_imu_only ? DatasetRecordingMode::ImuOnly
                           : DatasetRecordingMode::Full,
-            true, DatasetTimestampDomain::UnixUtc, &error)) {
+            true, DatasetTimestampDomain::UnixUtc, &error, 3, true, &fixture_policy)) {
       std::cerr << "dataset recorder start failed: " << error << "\n";
       return 10;
     }
@@ -11912,8 +11924,10 @@ int runViewerApplication(int argc, char** argv) {
     recorder.appendImu(imu1);
     std::array<std::vector<uint8_t>, 4> jpeg;
     for (size_t camera = 0; camera < jpeg.size(); ++camera) {
-      QImage test_image(64, 48, QImage::Format_RGB888);
-      test_image.fill(QColor::fromHsv(static_cast<int>(camera) * 75, 220, 230));
+      QImage test_image = mono ? QImage(1280, 1024, QImage::Format_Grayscale8)
+                               : QImage(64, 48, QImage::Format_RGB888);
+      if (mono) test_image.fill(static_cast<uint>(32 + camera * 48));
+      else test_image.fill(QColor::fromHsv(static_cast<int>(camera) * 75, 220, 230));
       QByteArray encoded;
       QBuffer buffer(&encoded);
       buffer.open(QIODevice::WriteOnly);
@@ -11925,12 +11939,15 @@ int runViewerApplication(int argc, char** argv) {
     metadata.host_frame_id = 7;
     metadata.trigger_time_ns = 1780000000000500000ULL;
     metadata.exposure_us = {200u, 250u, 500u, 1000u};
-    prism::VideoMeta unsynced_metadata = metadata;
+    // Other model fixtures below reuse the standard metadata.
+    auto first_metadata = metadata;
+    if (mono) first_metadata.exposure_us = {30u, 31u, 40u, 49u};
+    prism::VideoMeta unsynced_metadata = first_metadata;
     unsynced_metadata.host_frame_id = 6;
     unsynced_metadata.trigger_time_ns = 0;
     recorder.appendFrameSet(6, 0, unsynced_metadata, jpeg);
     recorder.appendFrameSet(
-        7, 1780000000000500ULL, metadata, jpeg);
+        7, 1780000000000500ULL, first_metadata, jpeg);
     prism::VideoMeta second_metadata = metadata;
     second_metadata.host_frame_id = 8;
     second_metadata.trigger_time_ns = 1780000000033833000ULL;
@@ -12006,7 +12023,7 @@ int runViewerApplication(int argc, char** argv) {
     const DatasetRecordingSummary summary = recorder.stop();
     // Exercise the production, product-independent policy using actual writers.
     // No attached hardware is required; legacy aligned tests below still run.
-    for(const auto* model:{"415RSV0","413GSV0","21312V0"})for(unsigned combination=0;combination<4;combination++){
+    for(const auto* model:{"415RSV0","413GSV0","413GSV0-Mono","21312V0"})for(unsigned combination=0;combination<4;combination++){
       QTemporaryDir temporary;
       const auto root=toFilesystemPath(temporary.path());
       DatasetRecorder received;
@@ -12051,7 +12068,8 @@ int runViewerApplication(int argc, char** argv) {
       QFile metadata_file(fromFilesystemPath(root/(policy.raw8_companion?"streams.info":"dataset.info")));
       if(!metadata_file.open(QIODevice::ReadOnly)){std::cerr<<"missing recording manifest\n";return 10;}
       const auto saved_manifest=metadata_file.readAll();
-      if(!saved_manifest.contains("recording_stream_policy=all-received\n")||
+      if(!saved_manifest.contains(QByteArray("device_model=") + model + "\n")||
+          !saved_manifest.contains("recording_stream_policy=all-received\n")||
           !saved_manifest.contains(QByteArray::fromStdString("device_serial="+expected_serial+"\n"))){
         std::cerr<<"received policy not persisted\n";return 10;
       }
@@ -12062,19 +12080,19 @@ int runViewerApplication(int argc, char** argv) {
         }
       }
     }
-    std::cout<<"all-received recording policy: PASS (3 models x4 stream combinations)\n";
+    std::cout<<"all-received recording policy: PASS (4 models x4 stream combinations)\n";
     {
       QTemporaryDir temporary;
       const auto root = toFilesystemPath(temporary.path());
       DatasetRecorder received;
-      DatasetRecorder::ReceivedStreamsPolicy policy{true, false, "413GSV0"};
+      DatasetRecorder::ReceivedStreamsPolicy policy{true, false, fixture_policy.device_model, {}};
       if (!temporary.isValid() || !received.start(root, false, DatasetRecordingMode::Full,
           false, DatasetTimestampDomain::SensorBoardBoot, &error, 0, false, &policy)) return 10;
       auto sample = imu1;
       sample.timestamp_synced = false; sample.timestamp_us = 100; sample.sample_id = 1;
       received.appendImu(sample);
       auto partial = jpeg; for (unsigned c = 1; c < 4; ++c) partial[c].clear();
-      received.appendFrameSet(7, 1780000000000500ULL, metadata, partial);
+      received.appendFrameSet(7, 1780000000000500ULL, first_metadata, partial);
       received.appendLidar(unsynced_lidar);
       received.appendLidarImu(unsynced_lidar_imu);
       if (!received.stop().success) return 10;
@@ -12091,7 +12109,7 @@ int runViewerApplication(int argc, char** argv) {
       }
     }
     const auto recorded_identity = prism_viewer::dataset::readDatasetIdentity(test_root);
-    if (recorded_identity.defaulted || recorded_identity.model != "413GSV0") {
+    if (recorded_identity.defaulted || recorded_identity.model != (mono ? "413GSV0-Mono" : "413GSV0")) {
       std::cerr << "Recorder did not write its model\n";
       return 10;
     }
@@ -12115,13 +12133,20 @@ int runViewerApplication(int argc, char** argv) {
             loaded_images[camera].size() == 2 &&
             loaded_images[camera][0].timestamp_us == 1780000000000500ULL &&
             loaded_images[camera][0].exposure_us ==
-                metadata.exposure_us[camera] &&
+                first_metadata.exposure_us[camera] &&
             !loadDatasetImage(loaded_images[camera][0]).isNull() &&
             loaded_images[camera][1].timestamp_us ==
                 1780000000033833ULL &&
             loaded_images[camera][1].exposure_us ==
                 second_metadata.exposure_us[camera] &&
             !loadDatasetImage(loaded_images[camera][1]).isNull();
+        if (mono && browser_load_ok) {
+          const auto frame = loadDatasetImage(loaded_images[camera][0]);
+          const auto preview = decodePreviewJpeg(jpeg[camera], QSize(640, 512));
+          browser_load_ok = frame.size() == QSize(1280, 1024) && frame.allGray() &&
+              preview.size() == QSize(640, 512) && preview.allGray() &&
+              frame.pixel(0, 0) == preview.pixel(0, 0);
+        }
       }
     }
     const TumFileSummary loaded_imu0 =

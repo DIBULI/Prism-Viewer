@@ -89,19 +89,25 @@ int main() {
       FakeClient old;old.forbid_product=false;old.unsupported_optional=true;
       const auto opened=readOpenedDeviceSnapshot(old,[&](auto&){return parseCompatibleDeviceInfo(frame(version));},prism::DeviceModel::Prism413GSV0);
       check(!opened.maintenance_only&&opened.legacy_model_selected&&old.legacy==2&&!old.native,"legacy DeviceInfo model selection failed");
+      bool rejected=false;
+      try { (void)readOpenedDeviceSnapshot(old,[&](auto&){return parseCompatibleDeviceInfo(frame(version));},prism::DeviceModel::Prism413GSV0Mono); }
+      catch (const std::runtime_error&) { rejected=true; }
+      check(rejected,"legacy DeviceInfo without Mono identity relabeled by host");
     }
-    for(unsigned model:{1u,2u,3u}) {
+    for(unsigned model:{1u,2u,3u,5u}) {
       FakeClient client; client.forbid_product=false;
       auto opened=readOpenedDeviceSnapshot(client,[&](auto&) {
         return parseCompatibleDeviceInfo(frame(5,model));
       });
       const bool native=opened.device_info.device_model==prism::DeviceModel::Prism415RSV0;
-      const bool legacy=opened.device_info.device_model==prism::DeviceModel::Prism413GSV0;
+      const bool legacy=model==1 || model==5;
+      check(static_cast<unsigned>(opened.device_info.device_model)==model && !opened.legacy_model_selected,
+            "explicit device model changed");
       check(!opened.maintenance_only&&client.configuration==1&&client.network==1,"known open changed");
       // 21312 reads its independent banks through the group API, never the
       // legacy shared-bank getters used when opening 413 devices.
       check(client.native==(native?1u:0u)&&client.legacy==(legacy?2u:0u),"product exposure changed");
-      check(client.gnss==(model==1?1u:0u),"product GNSS changed");
+      check(client.gnss==(legacy?1u:0u),"product GNSS changed");
     }
     for(unsigned model:{1u,2u}){
       FakeClient old;old.forbid_product=false;old.unsupported_native=old.unsupported_optional=true;
@@ -110,12 +116,13 @@ int main() {
       check(old.legacy==(model==1?2u:0u),"415 native failure invoked legacy control");
     }
     // Corrupt/future packets must still fail. This is not a blanket error bypass.
-    for(unsigned fault=0;fault<3;++fault) {
+    for(unsigned fault=0;fault<4;++fault) {
       FakeClient client;
       auto bad=frame(5);
       if(fault==0) bad.payload.pop_back();
       if(fault==1) bad.payload[255]=99;
       if(fault==2) bad.payload[0]=99;
+      if(fault==3) bad.payload[255]=4; // ReCons is distinct from Mono.
       bool rejected=false;
       try { (void)readOpenedDeviceSnapshot(client,[&](auto&) {return parseCompatibleDeviceInfo(bad);}); }
       catch(const std::runtime_error&) {rejected=true;}

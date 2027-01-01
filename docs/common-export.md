@@ -1,8 +1,8 @@
 # 通用目录导出 / Common directory export
 
-Viewer 1.4.1：打开“本地数据集”，选择“导出数据 → 通用目录（图片／CSV／PCD）”，再选择保存位置。支持 413GSV0、415RSV0、21312V0，也支持只有 IMU 或其他已录制传感器的数据集。原目录不变；新目录自动加上 `-common`，重名时追加数字。
+在 Viewer 1.4.2 中打开“本地数据集”，选择“导出数据 → 通用目录（图片／CSV／PCD）”，再选择保存位置。支持 413GSV0、413GSV0-Mono、415RSV0、21312V0，也支持只有 IMU 或其他已录制传感器的数据集。原目录不变；新目录自动加上 `-common`，重名时追加数字。
 
-In Viewer 1.4.1, open **Local Dataset → Export Data → Common Directory (Images / CSV / PCD)** and choose a parent folder. Conversion runs in the background with cancellation. A failed or cancelled conversion removes only its own staging directory; it does not publish a partial result or overwrite existing data.
+In Viewer 1.4.2, open **Local Dataset → Export Data → Common Directory (Images / CSV / PCD)** and choose a parent folder. Conversion runs in the background with cancellation. A failed or cancelled conversion removes only its own staging directory; it does not publish a partial result or overwrite existing data.
 
 ```text
 recording-common/

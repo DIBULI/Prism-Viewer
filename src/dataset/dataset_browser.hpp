@@ -14,6 +14,8 @@
 
 namespace prism_viewer::dataset {
 
+uint32_t datasetMinExposureUs(const std::string& model);
+
 struct DatasetImageEntry {
   uint64_t timestamp_us = 0;
   QString absolute_path;

@@ -101,7 +101,8 @@ DeviceInfoStatus parseCompatibleDeviceInfo(const prism::Frame& frame) {
   const uint32_t flags = readLe32(payload, 4u);
   if ((flags & ~kKnownFlags) != 0u ||
       (version == kTimeSourceDeviceInfoVersion && payload[255] != 0u) ||
-      (version == kModelDeviceInfoVersion && payload[255] > 3u)) {
+      (version == kModelDeviceInfoVersion && payload[255] > 3u &&
+       payload[255] != static_cast<uint8_t>(prism::DeviceModel::Prism413GSV0Mono))) {
     throw std::runtime_error(
         "invalid DeviceInfo flags or reserved bytes");
   }

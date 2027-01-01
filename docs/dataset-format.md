@@ -28,6 +28,15 @@ Unknown explicitly named models are preserved, not silently relabeled as A4L.
 Existing files are never rewritten when opened. Early experimental JSON manifests
 remain readable; new recordings use text.
 
+## 413GSV0-Mono
+
+With Agent 1.4.2 a four-camera monochrome device declares
+`device_model=413GSV0-Mono`. Viewer preserves this name in its v6 JPEG
+recording and export manifests. The four 1280 × 1024 streams use the 413
+index layout and microsecond exposure fields. Original image export copies
+JPEG bytes, and PNG export writes single-channel Gray8 at the source resolution.
+An absent model is never interpreted as Mono based on image color or size.
+
 ## Prism-415RSV0 RAW8 playback
 
 RAW8 and 21312V0 mixed JPEG/RAW8 recordings also load companion `imu0.tum`,

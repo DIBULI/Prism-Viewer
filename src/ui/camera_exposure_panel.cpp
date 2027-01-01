@@ -265,7 +265,7 @@ CameraExposurePanel::CameraExposurePanel(QWidget* parent) : QWidget(parent) {
     manual_exposure_us_[camera]->setObjectName(
         QStringLiteral("camera%1ExposureSpin").arg(camera));
     manual_exposure_us_[camera]->setRange(
-        static_cast<int>(prism::kCameraMinExposureUs),
+        static_cast<int>(min_exposure_floor_us_),
         static_cast<int>(prism::cameraMaxExposureUs(camera_fps_)));
     manual_exposure_us_[camera]->setValue(
         static_cast<int>(prism::kCameraDefaultExposureUs));
@@ -376,6 +376,7 @@ CameraExposurePanel::CameraExposurePanel(QWidget* parent) : QWidget(parent) {
 
 void CameraExposurePanel::clear() {
   exposure_rows_ = false;
+  min_exposure_floor_us_ = prism::kCameraMinExposureUs;
   updateExposureUnits();
   configuration_ = {};
   const QSignalBlocker group_blocker(exposure_group_mode_);
@@ -387,10 +388,10 @@ void CameraExposurePanel::clear() {
     const QSignalBlocker min_gain_blocker(min_gain_);
     const QSignalBlocker gain_blocker(max_gain_);
     min_exposure_us_->setRange(
-        static_cast<int>(prism::kCameraMinExposureUs),
+        static_cast<int>(min_exposure_floor_us_),
         static_cast<int>(prism::kCameraMaxExposureUs));
     max_exposure_us_->setRange(
-        static_cast<int>(prism::kCameraMinExposureUs),
+        static_cast<int>(min_exposure_floor_us_),
         static_cast<int>(prism::kCameraMaxExposureUs));
     min_exposure_us_->setValue(
         static_cast<int>(limits_.min_exposure_time_us));
@@ -425,7 +426,10 @@ void CameraExposurePanel::setControlsLocked(bool locked) {
 void CameraExposurePanel::setDeviceModel(prism::DeviceModel model) {
   const bool rows = model == prism::DeviceModel::Prism415RSV0;
   const uint8_t group_mask = model == prism::DeviceModel::Prism21312V0 ? 0x09u : 0x0fu;
-  if (rows == exposure_rows_ && group_mask == unified_camera_mask_) return;
+  const uint32_t floor_us = prism::cameraMinExposureUs(model);
+  if (rows == exposure_rows_ && group_mask == unified_camera_mask_ &&
+      floor_us == min_exposure_floor_us_) return;
+  min_exposure_floor_us_ = floor_us;
   unified_camera_mask_ = group_mask;
   exposure_group_mode_->setItemText(1, group_mask == 0x09u
       ? uiText("Global cameras cam0/cam3 unified AE",
@@ -439,11 +443,11 @@ void CameraExposurePanel::setDeviceModel(prism::DeviceModel model) {
   updateExposureUnits();
   const QSignalBlocker min_blocker(min_exposure_us_);
   const QSignalBlocker max_blocker(max_exposure_us_);
-  min_exposure_us_->setRange(minimumInput(prism::kCameraMinExposureUs),
+  min_exposure_us_->setRange(minimumInput(min_exposure_floor_us_),
                             maximumInput(prism::kCameraMaxExposureUs));
-  max_exposure_us_->setRange(minimumInput(prism::kCameraMinExposureUs),
+  max_exposure_us_->setRange(minimumInput(min_exposure_floor_us_),
                             maximumInput(prism::kCameraMaxExposureUs));
-  min_exposure_us_->setValue(minimumInput(prism::kCameraMinExposureUs));
+  min_exposure_us_->setValue(minimumInput(min_exposure_floor_us_));
   max_exposure_us_->setValue(maximumInput(prism::kCameraMaxExposureUs));
   updateLimitRanges();
   refreshView();
@@ -569,12 +573,12 @@ void CameraExposurePanel::setConfiguration(
   const QSignalBlocker max_gain_blocker(max_gain_);
   target_brightness_->setValue(configuration.target_brightness);
   max_exposure_us_->setRange(
-      minimumInput(prism::kCameraMinExposureUs),
+      minimumInput(min_exposure_floor_us_),
       maximumInput(prism::kCameraMaxExposureUs));
   max_exposure_us_->setValue(
       maximumInput(limits.max_exposure_time_us));
   min_exposure_us_->setRange(
-      minimumInput(prism::kCameraMinExposureUs),
+      minimumInput(min_exposure_floor_us_),
       maximumInput(std::min(
           limits.max_exposure_time_us,
           prism::cameraMaxExposureUs(camera_fps_))));
@@ -660,7 +664,7 @@ void CameraExposurePanel::updateLimitRanges() {
   if (exposure_rows_ && has_configuration_)
     maximum_us = std::min(maximum_us, limits_.effective_max_exposure_time_us);
   const uint32_t fps_max = static_cast<uint32_t>(maximumInput(maximum_us));
-  const int hard_min = minimumInput(prism::kCameraMinExposureUs);
+  const int hard_min = minimumInput(min_exposure_floor_us_);
   const int selected_max = std::max(
       hard_min, max_exposure_us_->value());
   const int effective_max = static_cast<int>(

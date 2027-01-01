@@ -370,7 +370,7 @@ static const prism::LidarDiscoveryRuntimeApi* discoveryApi() {
       GetProcAddress(loadModule(), prism::kLidarDiscoveryEntryPoint));
   const auto* api = get ? get(1) : nullptr;
   if (!api || api->abi_version != 1 || api->struct_size < sizeof(*api) || !api->discover)
-    throw std::runtime_error("LiDAR discovery requires the matching Viewer SDK 1.4.2");
+    throw std::runtime_error("LiDAR discovery requires the matching Viewer SDK " PRISM_REQUIRED_USB_SDK_VERSION);
   return api;
 }
 

@@ -318,6 +318,8 @@ int main(int argc, char** argv) {
     identity("device_model=\n", "413GSV0", true);
     identity("device_model=A4L\n", "413GSV0", false);
     identity("device_model=413GSV0\n", "413GSV0", false);
+    identity("device_model=413GSV0-Mono\n", "413GSV0-Mono", false);
+    identity("device_model=Prism-413gsv0-mono\n", "413GSV0-Mono", false);
     identity("device_model=41M3\n", "413GSV0", false);
     identity("device_model=Prism-41m3\nmodel=413GSV0\n", "413GSV0", false);
     identity("device_model=1315\nmodel=21312V0\n", "21312V0", false);
@@ -334,6 +336,9 @@ int main(int argc, char** argv) {
     identity(R"({"model":"Prism-415RSV0","codec":"raw8-rice-lossless"})", "415RSV0", false, true);
     identity(R"({"schema":1})", "413GSV0", true);
     for (const auto& bad : {"device_model=A4L\ndevice_model=415RSV0\n",
+                           "device_model=413GSV0-Mono\nmodel=413GSV0\n",
+                           "device_model=413GSV0-Mono\ncodec=raw8-rice-lossless\n",
+                           "device_model=413GSV0-Mono\nformat=prism-mixed-dataset-v1\n",
                            "device_model=A4L\nmodel=415RSV0\n", "device_model=<script>\n",
                            "{\"device_model\":42}", "{invalid}"}) {
       writeText(models / "dataset.info", bad);
@@ -471,6 +476,26 @@ int main(int argc, char** argv) {
                   "jumped forward")) {
       throw std::runtime_error("large timestamp jump was not rejected");
     }
+
+    const auto short_root = root / "short-exposure";
+    std::filesystem::create_directories(short_root);
+    auto check_short = [&](const std::string& identity, uint32_t us, bool expected) {
+      writeText(short_root / "dataset.info", identity);
+      writeText(short_root / "cam0.tum",
+                "1780000000.000000 camera-data-0000.bin 0 4 " + std::to_string(us) + "\n");
+      std::vector<prism_viewer::dataset::DatasetImageEntry> entries;
+      std::string message;
+      if (prism_viewer::dataset::loadDatasetImageIndex(short_root, 0, &entries, &message) != expected ||
+          (expected && (entries.size() != 1 || entries.front().exposure_us != us)))
+        throw std::runtime_error("incorrect exposure range for " + identity + message);
+    };
+    check_short("device_model=413GSV0-Mono\n", 10, true);
+    check_short("device_model=413GSV0-Mono\n", 25, true);
+    check_short("device_model=413GSV0-Mono\n", 30, true);
+    check_short("device_model=413GSV0-Mono\n", 9, false);
+    check_short("device_model=413GSV0\n", 49, false);
+    check_short("device_model=413GSV0\n", 50, true);
+    check_short("format=prism-dataset-v6\n", 10, false);
 
     const auto camera_root = root / "bad-camera-container";
     std::filesystem::create_directories(camera_root);
