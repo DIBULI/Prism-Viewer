@@ -184,8 +184,8 @@ in the current user's local Qt settings.
 
 ## Pinned 1.4.2 SDK
 
-Set `PRISM_USB_SDK_ROOT` to the entire 1.4.2 SDK package with its Viewer
-runtime. A release checkout with a matching SDK submodule also supports
+Set `PRISM_USB_SDK_ROOT` to the complete 1.4.2 SDK package with Mono support and its Viewer
+runtime. Earlier 1.4.2 builds reject model ID 5. A release checkout with a matching SDK submodule also supports
 `git submodule update --init --recursive`. Viewer uses Runtime API 19,
 Network API 4 and Find LiDAR API 1. Only the libraries under `runtime/viewer`
 negotiate older Agent versions for migration.

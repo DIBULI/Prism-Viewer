@@ -46,7 +46,7 @@ jobs:
           set -euo pipefail
           test "$(cat VERSION)" = 1.4.2
           grep -Fq 'project(prism_viewer VERSION 1.4.2 LANGUAGES CXX)' CMakeLists.txt
-          test "$(git -C third_party/Prism-SDK rev-parse HEAD)" = 3e261b900e5dc2d60e4cf22c88f5413c9bdd1d2c
+          test "$(git -C third_party/Prism-SDK rev-parse HEAD)" = 5f7cdc110e74b6ae510304ea31594516e7324225
           test "$(cat third_party/Prism-SDK/VERSION)" = 1.4.2
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
@@ -85,7 +85,7 @@ jobs:
         shell: pwsh
         run: |
           $dll = "third_party/Prism-SDK/runtime/viewer/windows-x64/prism_usb_sdk.dll"
-          $expected = "3446d4f0796f526c5594ab729d5ef801988e3d04e2735d03455d5d70d1e25fe6"
+          $expected = "f075eb0fa67f17116c75d7661815421488a9615a4e373faa7c41f2d19ecc6b3b"
           $actual = (Get-FileHash -Algorithm SHA256 $dll).Hash.ToLowerInvariant()
           if ($actual -ne $expected) {
             throw "Bundled prism_usb_sdk.dll checksum mismatch"
@@ -99,8 +99,8 @@ jobs:
             throw "Bundled SDK is missing the exposure-group runtime extension"
           }
           if (-not $contents.Contains(
-              'camera exposure time must be 50..995000 us')) {
-            throw "Bundled SDK does not accept the 50 us exposure limit"
+              '30..995000 us for 413GSV0-Mono, 50..995000 us otherwise')) {
+            throw "Bundled SDK lacks model-specific 30/50 us exposure limits"
           }
           if ($contents.Contains(
               'camera exposure time must be 200..995000 us')) {
@@ -246,13 +246,13 @@ jobs:
             sdk_arch: linux-x64
             sdk_linkage: shared
             sdk_runtime: runtime/viewer/linux-x64/libprism_usb_sdk.so
-            sdk_sha256: abdc5d909ddbb707ecd0a5ec1c446053f2377e69265607651cb593ab6d5762bb
+            sdk_sha256: b35308c708e64bd0769a66c3d7aec4e7bc8fbf324726d35bf6550c2da702e6ef
           - package_arch: arm64
             runner: ubuntu-22.04-arm
             sdk_arch: linux-arm64
             sdk_linkage: static
             sdk_runtime: runtime/viewer/linux-arm64/libprism_usb_sdk.a
-            sdk_sha256: 5cd5dc17f718f49c31fa17a05850e5213725c76ce0ab8f0cbc2a0cfa0d227450
+            sdk_sha256: a22675656380b37c210374ba09a368cc72797fd882132cfbf9629ef1f94043a5
     runs-on: ${{ matrix.runner }}
     container: ubuntu:20.04
     defaults:
@@ -314,7 +314,7 @@ jobs:
           sdk_strings="$RUNNER_TEMP/prism-sdk-strings.txt"
           echo "$LINUX_SDK_SHA256  $sdk" | sha256sum --check
           strings "$sdk" > "$sdk_strings"
-          grep -Fq 'camera exposure time must be 50..995000 us' \
+          grep -Fq '30..995000 us for 413GSV0-Mono, 50..995000 us otherwise' \
             "$sdk_strings"
           if grep -Fq 'camera exposure time must be 200..995000 us' \
               "$sdk_strings"; then
@@ -731,7 +731,7 @@ jobs:
           sdk="third_party/Prism-SDK/runtime/viewer/macos-arm64/libprism_usb_sdk.dylib"
           libusb="third_party/Prism-SDK/runtime/viewer/macos-arm64/libusb-1.0.0.dylib"
           license="third_party/Prism-SDK/runtime/viewer/macos-arm64/libusb-COPYING.txt"
-          sdk_expected="53afbcfd3a8d6b8700814655b701713e1b034bc5e1a430382a109ecebcbb047f"
+          sdk_expected="a7fe05b6e98be4bfd1d6566581fba13b8a87cd729ce5d1b71c45cbf46592da2c"
           libusb_expected="30cfce3b736acdd5e3e4d276614d7ef917b42d8eddada4932561198bdd4ae414"
           sdk_actual="$(shasum -a 256 "$sdk" | awk '{print $1}')"
           libusb_actual="$(shasum -a 256 "$libusb" | awk '{print $1}')"
@@ -753,7 +753,7 @@ jobs:
           fi
           sdk_strings="$RUNNER_TEMP/prism-sdk-macos-strings.txt"
           strings "$sdk" > "$sdk_strings"
-          grep -Fq 'camera exposure time must be 50..995000 us' \
+          grep -Fq '30..995000 us for 413GSV0-Mono, 50..995000 us otherwise' \
             "$sdk_strings"
           if grep -Fq 'camera exposure time must be 200..995000 us' \
               "$sdk_strings"; then
